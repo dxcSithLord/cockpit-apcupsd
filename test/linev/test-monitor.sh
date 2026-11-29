@@ -24,8 +24,7 @@ expect() {  # expect NAME ACTUAL EXPECTED
 }
 
 wait_count() {  # wait until the mock has been called N times
-    local i
-    for i in $(seq 1 100); do
+    for _ in $(seq 1 100); do
         [[ $(cat "$work/count" 2>/dev/null || echo 0) -ge $1 ]] && return 0
         sleep 0.2
     done

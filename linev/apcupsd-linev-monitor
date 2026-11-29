@@ -46,8 +46,9 @@ to_tenths() {
 # ---- Validate configuration -------------------------------------------------
 [[ $APCACCESS == /* && -x $APCACCESS ]] || die "APCACCESS must be an executable absolute path"
 [[ $NIS_HOST =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]] || die "NIS_HOST must be host:port"
-[[ $INTERVAL =~ ^[0-9]{1,4}$ ]] && (( INTERVAL >= 1 && INTERVAL <= 3600 )) \
-    || die "INTERVAL must be an integer 1-3600"
+if ! [[ $INTERVAL =~ ^[0-9]{1,4}$ ]] || (( INTERVAL < 1 || INTERVAL > 3600 )); then
+    die "INTERVAL must be an integer 1-3600"
+fi
 [[ $LOGFILE =~ ^/[A-Za-z0-9._/-]+$ && $LOGFILE != *..* ]] || die "LOGFILE path is invalid"
 to_tenths "$HYSTERESIS" HYST || die "HYSTERESIS must be a number"
 to_tenths "$LINEV_MIN"  VMIN || die "LINEV_MIN must be a number"
