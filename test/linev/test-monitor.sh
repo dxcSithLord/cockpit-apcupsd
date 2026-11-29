@@ -34,16 +34,18 @@ wait_count() {  # wait until the mock has been called N times
 start() { rm -f "$work/count" "$work"/out.log*; : > "$LOGFILE"; "$monitor" 2>/dev/null & pid=$!; }
 
 # --- 1: changes, limits, comms loss, rotation, stop --------------------------
+# 234 V is held for several seconds after the rotation (samples 15-19), so the
+# new file always gets a HOLD before the change to 236 V, whatever the timing.
 printf '%s\n' 230.0 230.0 230.0 232.0 230.0 217.0 215.0 215.0 219.0 219.0 \
-    FAIL FAIL 234.0 234.0 234.0 234.0 236.0 > "$work/seq"
+    FAIL FAIL 234.0 234.0 234.0 234.0 234.0 234.0 234.0 236.0 > "$work/seq"
 start
 wait_count 15
 mv "$LOGFILE" "$LOGFILE.rotated"; : > "$LOGFILE"; kill -HUP "$pid"
-wait_count 19
+wait_count 22
 kill -TERM "$pid"; wait "$pid"
 expect "rotated file tags" "$(tags "$LOGFILE.rotated")" \
     "START HOLD CHANGE CHANGE CHANGE LOW LOW NORMAL HOLD COMMLOST START END"
-expect "new file tags" "$(tags "$LOGFILE")" "START CHANGE STOP"
+expect "new file tags" "$(tags "$LOGFILE")" "START HOLD CHANGE STOP"
 expect "LOW keeps the reading" "$(awk -F'\t' '$6=="LOW"{print $2; exit}' "$LOGFILE.rotated")" "215.0"
 expect "COMMLOST fields are NA" "$(awk -F'\t' '$6=="COMMLOST"{print $2,$3,$4,$5}' "$LOGFILE.rotated")" "NA NA NA NA"
 expect "timestamp format" \
