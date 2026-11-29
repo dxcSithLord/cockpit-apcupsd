@@ -30,7 +30,9 @@ const sums = [];
 const copied = new Set();
 
 function sha256(path) {
-    return createHash("sha256").update(readFileSync(path)).digest("hex");
+    const hash = createHash("sha256");
+    hash.update(readFileSync(path));
+    return hash.digest("hex");
 }
 
 // Rewrite url(...) references so they still resolve from the output file,
@@ -51,7 +53,8 @@ function rewriteUrls(css, cssDir, outFile) {
             copyFileSync(assetSrc, assetOut);
             copied.add(assetOut);
         }
-        return "url(\"" + relative(dirname(outFile), assetOut).split("\\").join("/") + ref.slice(clean.length) + "\")";
+        const relPath = relative(dirname(outFile), assetOut).replaceAll("\\", "/");
+        return "url(\"" + relPath + ref.slice(clean.length) + "\")";
     });
 }
 

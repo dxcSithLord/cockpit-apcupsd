@@ -126,7 +126,9 @@ const chart = (() => {
     let view = null; // { series, from, to, end, limits }
     let geom = null;
 
-    const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const rootStyle = () => getComputedStyle(document.documentElement);
+    const css = name => rootStyle().getPropertyValue(name)
+            .trim();
 
     function pad2(n) { return String(n).padStart(2, "0") }
 
