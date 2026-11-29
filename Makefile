@@ -54,24 +54,48 @@ clean:
 
 install: install-cockpit install-linev
 
+# Modes are always set explicitly. Cockpit reads plugin files as the logged-in
+# user, so with a hardened umask (CIS: 027) a plain cp would leave them
+# unreadable and the page shows "NOT FOUND".
+COCKPIT_DIR = $(PREFIX)/share/cockpit/$(PACKAGE_NAME)
+COCKPIT_PATHS = $(COCKPIT_DIR) $(PREFIX)/share/metainfo/$(APPSTREAMFILE)
+LINEV_PATHS = $(PREFIX)/libexec/apcupsd-linev-monitor $(UNITDIR)/apcupsd-linev.service \
+	$(UNITDIR)/apcupsd-linev-rotate.service $(UNITDIR)/apcupsd-linev-rotate.timer \
+	$(PREFIX)/lib/sysusers.d/apcupsd-linev.conf $(PREFIX)/lib/tmpfiles.d/apcupsd-linev.conf \
+	$(SYSCONFDIR)/logrotate.d/apcupsd-linev $(SYSCONFDIR)/sysconfig/apcupsd-linev
+
+# Give installed files the labels SELinux policy expects (e.g. usr_t for the
+# page). Only for a live install; RPM labels its files itself.
+RELABEL = if [ -z "$(DESTDIR)" ] && command -v selinuxenabled >/dev/null && selinuxenabled; then \
+	    echo "restorecon: $(1)"; restorecon -RF $(1); fi
+
 # no dependency on "dist": the release tarball ships dist/, and rpmbuild has no npm
 install-cockpit:
 	@test -f dist/index.html || { echo "dist/ is missing: run 'make' first"; exit 1; }
-	mkdir -p $(DESTDIR)$(PREFIX)/share/cockpit/$(PACKAGE_NAME)
-	cp -r dist/* $(DESTDIR)$(PREFIX)/share/cockpit/$(PACKAGE_NAME)/
-	install -D -m 0644 $(APPSTREAMFILE) $(DESTDIR)$(PREFIX)/share/metainfo/$(APPSTREAMFILE)
+	cd dist && find . -type d -exec install -d -m 0755 "$(DESTDIR)$(COCKPIT_DIR)/{}" \;
+	cd dist && find . -type f -exec install -m 0644 "{}" "$(DESTDIR)$(COCKPIT_DIR)/{}" \;
+	install -d -m 0755 $(DESTDIR)$(PREFIX)/share/metainfo
+	install -m 0644 $(APPSTREAMFILE) $(DESTDIR)$(PREFIX)/share/metainfo/$(APPSTREAMFILE)
+	@$(call RELABEL,$(COCKPIT_PATHS))
 
 install-linev:
-	install -D -m 0755 linev/apcupsd-linev-monitor $(DESTDIR)$(PREFIX)/libexec/apcupsd-linev-monitor
-	install -D -m 0644 linev/apcupsd-linev.service $(DESTDIR)$(UNITDIR)/apcupsd-linev.service
-	install -D -m 0644 linev/apcupsd-linev-rotate.service $(DESTDIR)$(UNITDIR)/apcupsd-linev-rotate.service
-	install -D -m 0644 linev/apcupsd-linev-rotate.timer $(DESTDIR)$(UNITDIR)/apcupsd-linev-rotate.timer
-	install -D -m 0644 linev/apcupsd-linev.sysusers $(DESTDIR)$(PREFIX)/lib/sysusers.d/apcupsd-linev.conf
-	install -D -m 0644 linev/apcupsd-linev.tmpfiles $(DESTDIR)$(PREFIX)/lib/tmpfiles.d/apcupsd-linev.conf
-	install -D -m 0644 linev/apcupsd-linev.logrotate $(DESTDIR)$(SYSCONFDIR)/logrotate.d/apcupsd-linev
-	install -D -m 0644 linev/apcupsd-linev.sysconfig $(DESTDIR)$(SYSCONFDIR)/sysconfig/apcupsd-linev
-	sed -i 's|/usr/libexec/|$(PREFIX)/libexec/|; s|/usr/lib/tmpfiles.d/|$(PREFIX)/lib/tmpfiles.d/|' \
-		$(DESTDIR)$(UNITDIR)/apcupsd-linev.service
+	install -d -m 0755 $(DESTDIR)$(PREFIX)/libexec $(DESTDIR)$(UNITDIR) \
+		$(DESTDIR)$(PREFIX)/lib/sysusers.d $(DESTDIR)$(PREFIX)/lib/tmpfiles.d \
+		$(DESTDIR)$(SYSCONFDIR)/logrotate.d $(DESTDIR)$(SYSCONFDIR)/sysconfig
+	install -m 0755 linev/apcupsd-linev-monitor $(DESTDIR)$(PREFIX)/libexec/apcupsd-linev-monitor
+	sed 's|/usr/libexec/|$(PREFIX)/libexec/|; s|/usr/lib/tmpfiles.d/|$(PREFIX)/lib/tmpfiles.d/|' \
+		linev/apcupsd-linev.service | install -m 0644 /dev/stdin $(DESTDIR)$(UNITDIR)/apcupsd-linev.service
+	install -m 0644 linev/apcupsd-linev-rotate.service $(DESTDIR)$(UNITDIR)/apcupsd-linev-rotate.service
+	install -m 0644 linev/apcupsd-linev-rotate.timer $(DESTDIR)$(UNITDIR)/apcupsd-linev-rotate.timer
+	install -m 0644 linev/apcupsd-linev.sysusers $(DESTDIR)$(PREFIX)/lib/sysusers.d/apcupsd-linev.conf
+	install -m 0644 linev/apcupsd-linev.tmpfiles $(DESTDIR)$(PREFIX)/lib/tmpfiles.d/apcupsd-linev.conf
+	install -m 0644 linev/apcupsd-linev.logrotate $(DESTDIR)$(SYSCONFDIR)/logrotate.d/apcupsd-linev
+	install -m 0644 linev/apcupsd-linev.sysconfig $(DESTDIR)$(SYSCONFDIR)/sysconfig/apcupsd-linev
+	@$(call RELABEL,$(LINEV_PATHS))
+
+# Check modes after installing into a scratch root with a strict umask
+install-check:
+	test/check-install-modes
 
 # Run the page from this checkout for development (Starter Kit convention)
 devel-install: dist
@@ -103,7 +127,7 @@ linev-check:
 	test/linev/test-monitor.sh
 
 shellcheck:
-	shellcheck -x linev/apcupsd-linev-monitor test/linev/*.sh test/linev/mock-apcaccess test/check-manifest-csp
+	shellcheck -x linev/apcupsd-linev-monitor test/linev/*.sh test/linev/mock-apcaccess test/check-manifest-csp test/check-install-modes
 
 check-local: unit-check linev-check
 
@@ -151,5 +175,5 @@ rpm: $(TARFILE) $(SPEC)
 print-version:
 	@echo "$(VERSION)"
 
-.PHONY: all clean install install-cockpit install-linev devel-install devel-uninstall \
+.PHONY: all clean install install-cockpit install-linev install-check devel-install devel-uninstall \
 	bots vm prepare-check codecheck unit-check linev-check shellcheck check-local check dist-tar srpm rpm print-version

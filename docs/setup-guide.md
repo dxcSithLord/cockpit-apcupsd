@@ -182,4 +182,4 @@ sudo usermod -aG apclog USERNAME   # log out of Cockpit and back in
 | Page shows "Cannot read UPS status" | apcupsd not running, or NIS off | `systemctl status apcupsd`; check `NETSERVER on` |
 | Chart says the account cannot read the logs | User not in `apclog`, or not logged in again since | `usermod -aG apclog USER`, then log out and in |
 | Chart flat with "Monitor: inactive" | apcupsd-linev stopped | `systemctl status apcupsd-linev`; `journalctl -u apcupsd-linev` |
-| Menu entry present but page **not found** | Stale package cache or wrong permissions | `restorecon -R /usr/share/cockpit/apcupsd`, reload the browser |
+| Menu entry present but page **NOT FOUND** | Cockpit reads plugin files as your user: files unreadable (strict umask gave `0640`), or wrong SELinux label (e.g. moved with `mv` from a home directory) | `ls -lZ /usr/share/cockpit/apcupsd` (expect `-rw-r--r--` and `usr_t`); `chmod -R u=rwX,go=rX` and `restorecon -RFv` on that directory; reload the browser. See the README. |

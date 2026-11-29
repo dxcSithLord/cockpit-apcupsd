@@ -33,6 +33,19 @@ class TestApplication(testlib.MachineCase):
         b.eval_js("document.getElementById('range-to').value = '2026-11-29T00:00:00'")
         b.click("#range-plot")
 
+    def testInstalledFiles(self):
+        m = self.machine
+        page = "/usr/share/cockpit/apcupsd"
+        # every page file readable by non-root users (else Cockpit shows "NOT FOUND")
+        self.assertEqual(m.execute(f"find {page} ! -perm -o+r").strip(), "")
+        # Cockpit registered the package
+        self.assertIn("apcupsd", m.execute("cockpit-bridge --packages"))
+        if m.execute("selinuxenabled && echo on || true").strip() == "on":
+            paths = f"{page} /usr/libexec/apcupsd-linev-monitor /usr/lib/systemd/system/apcupsd-linev.service"
+            # labels match policy: restorecon would change nothing
+            self.assertEqual(m.execute(f"restorecon -Rnv {paths}").strip(), "")
+            self.assertIn(":usr_t:", m.execute(f"stat -c %C {page}/index.html {page}/manifest.json"))
+
     def testStatusWithoutUps(self):
         b = self.browser
         self.login_and_go("/apcupsd")

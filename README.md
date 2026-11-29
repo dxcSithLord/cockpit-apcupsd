@@ -28,10 +28,8 @@ On a machine with `make`, `git` and `npm` (to fetch PatternFly):
 git clone https://github.com/dxcSithLord/cockpit-apcupsd
 cd cockpit-apcupsd
 make                       # builds dist/ (copies PatternFly CSS)
-sudo make install PREFIX=/usr
+sudo make install PREFIX=/usr   # sets modes explicitly and restores SELinux labels
 sudo systemd-sysusers /usr/lib/sysusers.d/apcupsd-linev.conf
-sudo restorecon -R /usr/share/cockpit/apcupsd /usr/libexec/apcupsd-linev-monitor \
-     /usr/lib/systemd/system/apcupsd-linev* /etc/logrotate.d/apcupsd-linev /etc/sysconfig/apcupsd-linev
 sudo systemctl daemon-reload
 sudo systemctl enable --now apcupsd-linev.service apcupsd-linev-rotate.timer
 ```
@@ -66,6 +64,24 @@ sudo rm /usr/local/sbin/apcupsd-linev-monitor /etc/tmpfiles.d/apcupsd-linev.conf
         /etc/systemd/system/apcupsd-linev*.{service,timer}
 sudo chgrp apclog /var/log/apcupsd.linev*     # after installing (creates apclog)
 ```
+
+## Troubleshooting: "NOT FOUND" on the APC UPS page
+
+The menu entry appears but the page says NOT FOUND when Cockpit cannot read the
+plugin's files as your user. Check modes and SELinux labels:
+
+```bash
+ls -lZ /usr/share/cockpit/apcupsd/      # expect -rw-r--r-- ... system_u:object_r:usr_t:s0
+sudo chmod -R u=rwX,go=rX /usr/share/cockpit/apcupsd
+sudo restorecon -RFv /usr/share/cockpit/apcupsd
+cockpit-bridge --packages | grep apcupsd
+sudo ausearch -m avc -ts recent         # any SELinux denials
+```
+
+Then reload the browser page. Common causes: files copied with a strict umask
+(`0640`), or moved with `mv` from a home directory or `/tmp` (they keep a
+`user_home_t` or `user_tmp_t` label). RPM installs and `make install` set both
+correctly. See [ARCHITECTURE.md](ARCHITECTURE.md#selinux-and-file-permissions).
 
 ## Configuration
 

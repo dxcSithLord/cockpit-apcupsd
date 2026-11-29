@@ -173,6 +173,46 @@ Runs `/usr/sbin/apcaccess status` every 5 seconds while the tab is visible, show
 fields (model, status, line voltage, load, charge, runtime, transfer points and
 reason) and the full output in a collapsible block.
 
+## SELinux and file permissions
+
+Cockpit loads a plugin's files as the **logged-in user** (through `cockpit-bridge`),
+not as root. If that user cannot read a file, or SELinux labels it with an
+unexpected type, the menu entry still appears but the page shows **NOT FOUND**.
+
+| Path | Mode | Expected type (targeted policy) |
+|---|---|---|
+| `/usr/share/cockpit/apcupsd/` and everything in it | dirs 0755, files 0644 | `usr_t` |
+| `/usr/share/metainfo/org.cockpit_project.apcupsd.metainfo.xml` | 0644 | `usr_t` |
+| `/usr/libexec/apcupsd-linev-monitor` | 0755 | `bin_t` |
+| `/usr/lib/systemd/system/apcupsd-linev*` | 0644 | `systemd_unit_file_t` |
+| `/etc/sysconfig/apcupsd-linev`, `/etc/logrotate.d/apcupsd-linev` | 0644 | `etc_t` |
+| `/var/log/apcupsd.linev*` | 0640 apcmon:apclog | `var_log_t` (apcupsd's own `apcupsd.events` is `apcupsd_log_t`) |
+
+How the labels are kept right:
+
+- **RPM install:** rpm sets modes and SELinux labels from policy itself.
+- **`make install`:** sets every mode explicitly, whatever the umask (CIS sets
+  `027`, which a plain `cp` would turn into unreadable `0640` files). On a live
+  system with SELinux enabled it then runs `restorecon -RF` on everything it
+  installed. Files moved with `mv` from a home directory or `/tmp` keep their old
+  label (for example `user_home_t`); `restorecon` fixes that too.
+- **The log file:** created by `systemd-tmpfiles` and recreated by `logrotate`
+  at rotation; both label new files according to policy.
+- **Processes:** the monitor runs as `unconfined_service_t` (a `bin_t` program
+  started by systemd with no dedicated policy). The page's commands run in the
+  Cockpit user's domain; for unconfined users that is `unconfined_t`.
+
+No custom policy module is needed for unconfined users (the RHEL default). If
+logins are mapped to confined SELinux users, as DISA STIG requires (`staff_u`,
+`user_u`), check for denials when opening the chart (`ausearch -m avc -ts recent`):
+reading `var_log_t` files from a confined user's domain may need a small policy
+module.
+
+Tests: CI installs into a scratch root under `umask 077` and fails on any wrong
+mode (`make install-check`). The integration test checks on a real Cockpit VM
+that `restorecon -Rnv` would change nothing and that the page files are `usr_t`;
+Cockpit's test framework also fails a test on any SELinux denial in the journal.
+
 ## Security
 
 | Control | How |
@@ -194,7 +234,8 @@ reason) and the full output in a collapsible block.
 | Unit tests | `make unit-check` | `linev-core.js`: parsing, gaps, envelope, stats, file choice, ticks (Node's built-in test runner) |
 | Monitor tests | `make linev-check` | Monitor against a mock UPS: tags, limits, comms loss, rotation, hysteresis, bad settings |
 | ShellCheck | `make shellcheck` | Monitor and test scripts |
-| Integration | `make check` | `test/check-application` on a Cockpit test VM (Cockpit testlib), as in the Starter Kit |
+| Install modes | `make install-check` | Install under `umask 077`; every page file 0644, dirs 0755 (prevents "NOT FOUND") |
+| Integration | `make check` | `test/check-application` on a Cockpit test VM (Cockpit testlib), as in the Starter Kit; includes SELinux label and mode checks |
 
 GitHub Actions runs everything except `make check` on every push and pull request,
 and fails if eslint or stylelint were skipped.
