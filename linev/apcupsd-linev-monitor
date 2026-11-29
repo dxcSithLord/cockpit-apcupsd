@@ -1,0 +1,203 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# apcupsd-linev-monitor
+#   Poll apcupsd (via apcaccess) and log UPS line input voltage only when it
+#   changes, plus boundary records. See ARCHITECTURE.md.
+#
+# Output: one record per line, oldest first. The timestamp matches
+# /var/log/apcupsd.events; the remaining fields are tab-separated and follow
+# the PowerChute data-log column order, plus a tag:
+#   YYYY-MM-DD HH:MM:SS +ZZZZ <TAB> LINEV(VAC) <TAB> BATTV(VDC) <TAB>
+#   BCHARGE(%) <TAB> LOADPCT(%) <TAB> TAG
+#
+# Tags: START STOP END CHANGE HOLD LOW HIGH NORMAL COMMLOST
+#
+# Signals: HUP       = log was rotated: check now (rotation is also detected
+#                      without it, by comparing the open file with LOGFILE)
+#          TERM/INT  = write STOP and exit
+#
+set -euo pipefail
+umask 027
+export LC_ALL=C
+export PATH=/usr/sbin:/usr/bin
+
+# ---- Configuration (from /etc/sysconfig/apcupsd-linev via systemd) ---------
+APCACCESS=${APCACCESS:-/usr/sbin/apcaccess}
+NIS_HOST=${NIS_HOST:-127.0.0.1:3551}
+INTERVAL=${INTERVAL:-1}
+HYSTERESIS=${HYSTERESIS:-0}
+LINEV_MIN=${LINEV_MIN:-216.2}
+LINEV_MAX=${LINEV_MAX:-253.0}
+LOGFILE=${LOGFILE:-/var/log/apcupsd.linev}
+
+readonly NUM_RE='^[0-9]{1,4}(\.[0-9]+)?$'
+readonly TS_FMT='%Y-%m-%d %H:%M:%S %z'
+
+log()  { printf 'apcupsd-linev-monitor: %s\n' "$*" >&2; }
+die()  { log "ERROR: $*"; exit 1; }
+
+# to_tenths VALUE VARNAME : decimal string -> integer tenths (extra digits
+# truncated), so all comparisons use integer arithmetic.
+to_tenths() {
+    [[ $1 =~ ^([0-9]{1,4})(\.([0-9]))?[0-9]*$ ]] || return 1
+    printf -v "$2" '%d' "$(( 10#${BASH_REMATCH[1]} * 10 + 10#${BASH_REMATCH[3]:-0} ))"
+}
+
+# ---- Validate configuration -------------------------------------------------
+[[ $APCACCESS == /* && -x $APCACCESS ]] || die "APCACCESS must be an executable absolute path"
+[[ $NIS_HOST =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]] || die "NIS_HOST must be host:port"
+if ! [[ $INTERVAL =~ ^[0-9]{1,4}$ ]] || (( INTERVAL < 1 || INTERVAL > 3600 )); then
+    die "INTERVAL must be an integer 1-3600"
+fi
+[[ $LOGFILE =~ ^/[A-Za-z0-9._/-]+$ && $LOGFILE != *..* ]] || die "LOGFILE path is invalid"
+to_tenths "$HYSTERESIS" HYST || die "HYSTERESIS must be a number"
+to_tenths "$LINEV_MIN"  VMIN || die "LINEV_MIN must be a number"
+to_tenths "$LINEV_MAX"  VMAX || die "LINEV_MAX must be a number"
+(( VMIN < VMAX )) || die "LINEV_MIN must be below LINEV_MAX"
+
+# ---- State ------------------------------------------------------------------
+have_level=0   # 1 when a level has been logged and readings are good
+held=0         # 1 when >=1 later sample stayed at the logged level
+comm_lost=0    # 1 after COMMLOST was written (log it once)
+lvl_out=0      # 1 when the logged level is outside the limits
+lvl_t=0        # logged LINEV in tenths of a volt
+lvl_linev='' lvl_battv='' lvl_bchg='' lvl_load=''
+last_ts=''     # time of the latest sample still at the logged level
+lvl_ts=''      # time the logged level was written
+stop_req=0 sleep_pid='' sample_ok=0
+R_LINEV='' R_BATTV='' R_BCHG='' R_LOAD='' R_LINEV_T=0
+
+# read_ups : one apcaccess call -> R_* values. Returns 1 on any failure.
+# LINEV is required; other fields become NA if the UPS does not report them.
+read_ups() {
+    local out key val status=''
+    R_LINEV='' R_BATTV='' R_BCHG='' R_LOAD=''
+    out=$(timeout 5 "$APCACCESS" status "$NIS_HOST" 2>/dev/null) || return 1
+    while IFS=: read -r key val; do
+        key=${key//[[:space:]]/}
+        val=${val#"${val%%[![:space:]]*}"}          # trim leading spaces
+        case $key in
+            STATUS)  status=$val ;;
+            LINEV)   R_LINEV=${val%%[[:space:]]*} ;;
+            BATTV)   R_BATTV=${val%%[[:space:]]*} ;;
+            BCHARGE) R_BCHG=${val%%[[:space:]]*} ;;
+            LOADPCT) R_LOAD=${val%%[[:space:]]*} ;;
+        esac
+    done <<< "$out"
+    [[ $status != *COMMLOST* ]] || return 1
+    [[ $R_LINEV =~ $NUM_RE ]] || return 1
+    [[ $R_BATTV =~ $NUM_RE ]] || R_BATTV=NA
+    [[ $R_BCHG  =~ $NUM_RE ]] || R_BCHG=NA
+    [[ $R_LOAD  =~ $NUM_RE ]] || R_LOAD=NA
+    to_tenths "$R_LINEV" R_LINEV_T || return 1
+}
+
+open_log() {
+    exec 3>&-
+    exec 3>>"$LOGFILE"
+}
+
+# emit TS LINEV BATTV BCHARGE LOADPCT TAG
+emit() {
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >&3 || log "write to $LOGFILE failed"
+}
+
+emit_level() {  # emit TS TAG using the last logged level
+    emit "$1" "$lvl_linev" "$lvl_battv" "$lvl_bchg" "$lvl_load" "$2"
+}
+
+# record TS TAG : close the old level (HOLD if it lasted), log the current
+# sample, and make it the new level.
+hold() {  # close the logged level, unless it would repeat its own time
+    if (( held )) && [[ $last_ts != "$lvl_ts" ]]; then emit_level "$last_ts" HOLD; fi
+}
+
+record() {
+    hold
+    emit "$1" "$R_LINEV" "$R_BATTV" "$R_BCHG" "$R_LOAD" "$2"
+    lvl_linev=$R_LINEV lvl_battv=$R_BATTV lvl_bchg=$R_BCHG lvl_load=$R_LOAD
+    lvl_t=$R_LINEV_T lvl_ts=$1 held=0 have_level=1
+}
+
+# Rotation is detected by comparing the open file (fd 3) with the file now at
+# $LOGFILE. It is checked after every sample, just before anything is written,
+# so once logrotate has renamed the file no sample goes to the old file.
+# SIGHUP from logrotate only wakes the loop so this happens at once.
+log_rotated() { [[ ! /proc/self/fd/3 -ef $LOGFILE ]]; }
+
+rotate() {
+    # logrotate creates the new file right after the rename; allow a moment.
+    for _ in {1..50}; do
+        [[ -e $LOGFILE ]] && break
+        sleep 0.1
+    done
+    if [[ ! -e $LOGFILE ]]; then
+        log "WARNING: $LOGFILE was moved and not recreated; still writing to the old file"
+        return
+    fi
+    printf -v ts "%($TS_FMT)T" -1
+    if (( have_level )); then emit_level "$ts" END; fi     # old file, via fd 3
+    open_log || die "cannot reopen $LOGFILE after rotation"
+    if (( have_level )); then
+        emit_level "$ts" START; lvl_ts=$ts held=0
+    else
+        emit "$ts" NA NA NA NA COMMLOST
+    fi
+}
+
+trap ':' HUP   # only interrupts the sleep; see log_rotated
+trap 'stop_req=1' TERM INT
+
+open_log || die "cannot open $LOGFILE for append"
+log "started: interval=${INTERVAL}s hysteresis=${HYSTERESIS}V limits=${LINEV_MIN}-${LINEV_MAX}V log=$LOGFILE"
+
+while (( ! stop_req )); do
+    sample_ok=0
+    if read_ups; then sample_ok=1; fi
+
+    # Close the day in the old file and open the new one before writing.
+    if log_rotated; then rotate; fi
+
+    if (( sample_ok )); then
+        printf -v ts "%($TS_FMT)T" -1
+        out=0 tag=CHANGE
+        if   (( R_LINEV_T < VMIN )); then out=1 tag=LOW
+        elif (( R_LINEV_T > VMAX )); then out=1 tag=HIGH
+        elif (( lvl_out ));          then tag=NORMAL
+        fi
+
+        if (( ! have_level )); then
+            record "$ts" START; comm_lost=0          # startup or recovery
+        elif (( out || lvl_out )); then
+            record "$ts" "$tag"                      # outside limits, or return
+        else
+            diff=$(( R_LINEV_T - lvl_t ))
+            if (( diff < 0 )); then diff=$(( -diff )); fi
+            if (( diff > HYST )); then
+                record "$ts" CHANGE
+            else
+                held=1 last_ts=$ts                   # same level: write nothing
+            fi
+        fi
+        lvl_out=$out
+    elif (( ! comm_lost )); then
+        printf -v ts "%($TS_FMT)T" -1
+        hold
+        emit "$ts" NA NA NA NA COMMLOST
+        log "cannot read UPS data from apcupsd at $NIS_HOST"
+        comm_lost=1 have_level=0 held=0 lvl_out=0
+    fi
+
+    if (( stop_req )); then break; fi
+    sleep "$INTERVAL" & sleep_pid=$!
+    wait "$sleep_pid" || true          # returns early when a signal arrives
+    kill "$sleep_pid" 2>/dev/null || true
+done
+
+if log_rotated; then rotate; fi
+printf -v ts "%($TS_FMT)T" -1
+if (( have_level )); then emit_level "$ts" STOP; fi
+exec 3>&-
+log "stopped"
+exit 0

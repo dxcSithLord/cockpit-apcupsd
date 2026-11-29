@@ -1,0 +1,27 @@
+# /etc/sysconfig/apcupsd-linev - settings for apcupsd-linev-monitor
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Restart the service after editing: systemctl restart apcupsd-linev
+
+# Seconds between readings (integer, 1-3600).
+INTERVAL=1
+
+# Volts the reading must move by (more than) to log a CHANGE inside the band.
+# 0 = log every step. Readings outside the limits are ALWAYS logged.
+HYSTERESIS=0
+
+# Limits: readings outside them are always logged (LOW/HIGH) and the chart
+# draws them. The defaults are the UK statutory range for a 230 V supply
+# (ESQCR 2002 regulation 27: +10 % / -6 %). Set them for your region, e.g.
+#   230 V +/-10 % (EN 50160):              LINEV_MIN=207.0 LINEV_MAX=253.0
+#   120 V ANSI C84.1 Range A (N. America): LINEV_MIN=114.0 LINEV_MAX=126.0 LINEV_NOMINAL=120
+# LINEV_NOMINAL is only used by the Cockpit chart (dotted line).
+LINEV_MIN=216.2
+LINEV_MAX=253.0
+LINEV_NOMINAL=230
+
+# apcupsd Network Information Server (NIS) address.
+NIS_HOST=127.0.0.1:3551
+
+# Log file. If changed, also update /etc/logrotate.d/apcupsd-linev and
+# /usr/lib/tmpfiles.d/apcupsd-linev.conf.
+LOGFILE=/var/log/apcupsd.linev

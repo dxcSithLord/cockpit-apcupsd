@@ -1,0 +1,4 @@
+# /usr/lib/tmpfiles.d/apcupsd-linev.conf
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Create the LINEV log if missing (never truncates an existing file).
+f /var/log/apcupsd.linev 0640 apcmon apclog - -

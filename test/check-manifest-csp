@@ -1,0 +1,12 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Cockpit's static-code "unsafe security policy" check only looks at pkg/*/,
+# so apply the same rule to this project's src/manifest.json: no '*' and no
+# 'unsafe-inline' / 'unsafe-eval' in a content-security-policy entry.
+set -eu
+cd "${0%/*}/.."
+if grep -nE 'content-security-policy.*(\*|unsafe)' src/manifest.json; then
+    echo "src/manifest.json contains an unsafe content security policy"
+    exit 1
+fi

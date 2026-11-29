@@ -1,0 +1,134 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Chart colours come from PatternFly tokens, with fallbacks if a token is missing */
+:root {
+  --ups-line: var(--pf-t--global--color--brand--default, #06c);
+  --ups-danger: var(--pf-t--global--color--status--danger--default, #c9190b);
+  --ups-grid: var(--pf-t--global--border--color--default, #d2d2d2);
+  --ups-text: var(--pf-t--global--text--color--regular, #151515);
+  --ups-subtle: var(--pf-t--global--text--color--subtle, #6a6e73);
+  --ups-bg: var(--pf-t--global--background--color--primary--default, #fff);
+  --ups-page-bg: var(--pf-t--global--background--color--secondary--default, #f0f0f0);
+}
+
+.pf-v6-theme-dark {
+  --ups-line: var(--pf-t--global--color--brand--default, #4394e5);
+  --ups-danger: var(--pf-t--global--color--status--danger--default, #f0561d);
+  --ups-grid: var(--pf-t--global--border--color--default, #4d4d4d);
+  --ups-text: var(--pf-t--global--text--color--regular, #fff);
+  --ups-subtle: var(--pf-t--global--text--color--subtle, #a3a3a3);
+  --ups-bg: var(--pf-t--global--background--color--primary--default, #292929);
+  --ups-page-bg: var(--pf-t--global--background--color--secondary--default, #1b1d21);
+}
+
+body {
+  margin: 0;
+  background: var(--ups-page-bg);
+  color: var(--ups-text);
+  font-family: var(--pf-t--global--font--family--body, "Red Hat Text", "RedHatText", sans-serif);
+}
+
+.ups-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.5rem;
+}
+
+.ups-card {
+  background: var(--ups-bg);
+}
+
+.ups-hidden {
+  display: none !important;
+}
+
+.ups-meta {
+  color: var(--ups-subtle);
+  font-size: 0.875rem;
+}
+
+.ups-raw pre {
+  max-block-size: 24rem;
+  overflow: auto;
+  padding: 1rem;
+  font-family: var(--pf-t--global--font--family--mono, "Red Hat Mono", "RedHatMono", monospace);
+  font-size: 0.8125rem;
+  border: 1px solid var(--ups-grid);
+}
+
+.ups-raw summary {
+  cursor: pointer;
+  margin-block: 1rem 0.5rem;
+}
+
+.ups-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+  margin-block-end: 1rem;
+}
+
+.ups-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.ups-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 2.25rem;
+}
+
+.ups-chart {
+  position: relative;
+  block-size: 22rem;
+  margin-block: 1rem 0.5rem;
+}
+
+.ups-chart canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.ups-tooltip {
+  position: absolute;
+  pointer-events: none;
+  padding: 0.25rem 0.5rem;
+  background: var(--ups-bg);
+  border: 1px solid var(--ups-grid);
+  font-size: 0.8125rem;
+  white-space: pre;
+}
+
+.ups-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.4rem;
+  color: var(--ups-subtle);
+  font-size: 0.875rem;
+}
+
+.ups-key {
+  display: inline-block;
+  inline-size: 1.5rem;
+  margin-inline-start: 0.8rem;
+  border-block-start: 2px solid var(--ups-line);
+}
+
+.ups-key-limit {
+  border-block-start: 2px dashed var(--ups-danger);
+}
+
+.ups-key-nominal {
+  border-block-start: 1px dotted var(--ups-subtle);
+}
+
+#linev-stats {
+  margin-block-start: 1rem;
+}

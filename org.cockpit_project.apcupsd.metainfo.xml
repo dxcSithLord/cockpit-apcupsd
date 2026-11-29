@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="addon">
+  <id>org.cockpit_project.apcupsd</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>APC UPS</name>
+  <summary>Live status and line-voltage history for APC UPSes managed by apcupsd</summary>
+  <description>
+    <p>
+      Shows live UPS status from apcupsd, and plots the mains line voltage
+      over any date and time range with configurable supply limits marked
+      (the UK statutory range by default).
+      Voltage is logged only when it changes, by the included
+      apcupsd-linev monitor service.
+    </p>
+  </description>
+  <extends>org.cockpit_project.cockpit</extends>
+  <launchable type="cockpit-manifest">apcupsd</launchable>
+  <url type="homepage">https://github.com/dxcSithLord/cockpit-apcupsd</url>
+  <url type="bugtracker">https://github.com/dxcSithLord/cockpit-apcupsd/issues</url>
+  <developer id="io.github.dxcsithlord">
+    <name>dxcSithLord</name>
+  </developer>
+</component>

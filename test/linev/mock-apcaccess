@@ -1,0 +1,18 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Test double for apcaccess. Each call prints the next LINEV value from
+# $MOCK_DIR/seq (the last value repeats). A value of FAIL exits non-zero,
+# COMMLOST reports STATUS COMMLOST.
+set -eu
+d=${MOCK_DIR:?MOCK_DIR not set}
+n=$(cat "$d/count" 2>/dev/null || echo 0)
+echo $((n + 1)) > "$d/count"
+v=$(sed -n "$((n + 1))p" "$d/seq")
+[ -n "$v" ] || v=$(tail -n 1 "$d/seq")
+status=ONLINE
+case $v in
+    FAIL) exit 1 ;;
+    COMMLOST) status=COMMLOST; v=230.0 ;;
+esac
+printf 'APC      : 001,036,0866\nSTATUS   : %s \nLINEV    : %s Volts\nLOADPCT  : 8.0 Percent\nBCHARGE  : 100.0 Percent\nBATTV    : 27.2 Volts\n' "$status" "$v"

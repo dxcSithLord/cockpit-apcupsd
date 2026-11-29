@@ -1,0 +1,125 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# apcupsd-linev-migrate [--check]
+#
+# Finds files left by a manual install of apcupsd-linev (before it was
+# packaged) and moves them to a backup folder, so the packaged files take
+# over. Run by "make install" and by the RPM %post scriptlet; safe to run
+# again. A file is only touched if it contains this project's name.
+#
+# Why it matters: unit files in /etc/systemd/system override packaged ones in
+# /usr/lib/systemd/system, so a leftover apcupsd-linev.service would keep
+# running the old script.
+#
+#   --check   report what would be done; change nothing
+#   ROOT=dir  operate under dir instead of / (tests); systemctl is not called
+set -euo pipefail
+umask 022
+export LC_ALL=C PATH=/usr/sbin:/usr/bin
+
+ROOT=${ROOT:-}
+CHECK=0
+case ${1:-} in
+    --check) CHECK=1 ;;
+    "") ;;
+    *) echo "usage: ${0##*/} [--check]" >&2; exit 2 ;;
+esac
+
+SIGNATURE='apcupsd[.-]linev'
+BACKUP="$ROOT/var/lib/apcupsd-linev/legacy-backup-$(date +%Y%m%d-%H%M%S)"
+UNITS=(apcupsd-linev.service apcupsd-linev-rotate.timer)
+LEGACY=(
+    /etc/systemd/system/apcupsd-linev.service
+    /etc/systemd/system/apcupsd-linev-rotate.service
+    /etc/systemd/system/apcupsd-linev-rotate.timer
+    /etc/tmpfiles.d/apcupsd-linev.conf
+    /usr/local/sbin/apcupsd-linev-monitor
+    /usr/local/share/doc/apcupsd-linev/ARCHITECTURE.md
+)
+changed=0
+
+say() { printf 'apcupsd-linev-migrate: %s\n' "$*"; }
+
+run() {  # run a command, or only show it in --check mode
+    if (( CHECK )); then say "would run: $*"; else "$@"; fi
+}
+
+sysctl() {  # systemctl, except in a test root
+    if [[ -n $ROOT ]]; then say "(test root) systemctl $*"; else run systemctl "$@"; fi
+}
+
+backup() {  # move one file into the backup folder, keeping its path
+    local path=$1
+    say "legacy file: $path -> ${BACKUP#"$ROOT"}$path"
+    run mkdir -p "$BACKUP$(dirname "$path")"
+    run mv -- "$ROOT$path" "$BACKUP$path"
+    changed=1
+}
+
+ours() { [[ -f $ROOT$1 && ! -L $ROOT$1 ]] && grep -qE "$SIGNATURE" "$ROOT$1"; }
+
+# 1. Legacy units: remember whether they were enabled, then stop and disable.
+declare -A was_enabled=()
+if ours /etc/systemd/system/apcupsd-linev.service; then
+    for u in "${UNITS[@]}"; do
+        if [[ -z $ROOT ]] && systemctl -q is-enabled "$u" 2>/dev/null; then was_enabled[$u]=1; fi
+        sysctl disable --now "$u" 2>/dev/null || true
+    done
+fi
+
+# 2. Move legacy files to the backup folder.
+for path in "${LEGACY[@]}"; do
+    if ours "$path"; then backup "$path"; fi
+done
+[[ -d $ROOT/usr/local/share/doc/apcupsd-linev ]] && run rmdir --ignore-fail-on-non-empty "$ROOT/usr/local/share/doc/apcupsd-linev"
+
+# 3. Old logrotate rule (created the log as apcmon:apcmon, so Cockpit users
+#    could not read it). Keep the packaged rule; back up the old one.
+LR=/etc/logrotate.d/apcupsd-linev
+if [[ -f $ROOT$LR.rpmorig ]] && grep -qE "$SIGNATURE" "$ROOT$LR.rpmorig"; then
+    backup "$LR.rpmorig"                       # rpm already put the new rule in place
+fi
+if ours "$LR" && grep -q 'create 0640 apcmon apcmon' "$ROOT$LR"; then
+    if [[ -f $ROOT$LR.rpmnew ]]; then          # rpm kept the old rule as current
+        backup "$LR"
+        run mv -- "$ROOT$LR.rpmnew" "$ROOT$LR"
+    else                                       # make install: replaced right after this
+        backup "$LR"
+    fi
+fi
+
+# 4. Settings: keep the administrator's values, but the page must be able to
+#    read the limits (mode 0644).
+SC=/etc/sysconfig/apcupsd-linev
+if [[ -f $ROOT$SC && $(stat -c %a "$ROOT$SC") != 644 ]]; then
+    say "make $SC readable (0644) so the Cockpit page can read the limits"
+    run chmod 0644 "$ROOT$SC"
+    changed=1
+fi
+[[ -f $ROOT$SC.rpmnew ]] && say "note: compare $SC with $SC.rpmnew (new settings such as LINEV_NOMINAL)"
+
+# 5. Existing logs: group apclog so Cockpit users in that group can read them.
+if getent group apclog >/dev/null || [[ -n $ROOT ]]; then
+    for f in "$ROOT"/var/log/apcupsd.linev "$ROOT"/var/log/apcupsd.linev-*; do
+        [[ -f $f ]] || continue
+        if [[ $(stat -c %G "$f") != apclog && -z $ROOT ]]; then
+            say "log ${f#"$ROOT"}: group apclog, mode 0640"
+            run chgrp apclog "$f"
+            run chmod 0640 "$f"
+            changed=1
+        fi
+    done
+fi
+
+# 6. Hand back to systemd: use the packaged units, enabled as before.
+if (( changed )); then
+    sysctl daemon-reload
+    for u in "${!was_enabled[@]}"; do
+        say "re-enabling $u (packaged unit)"
+        sysctl enable --now "$u"
+    done
+    (( CHECK )) || say "backup of legacy files (if any): ${BACKUP#"$ROOT"}"
+else
+    say "nothing to migrate"
+fi

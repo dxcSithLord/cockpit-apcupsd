@@ -1,0 +1,33 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Install into a scratch root under umask 077 (stricter than CIS's 027) and
+# check every installed path is readable by non-root users. A file Cockpit
+# cannot read as the logged-in user shows as "NOT FOUND" in the browser.
+set -euo pipefail
+cd "${0%/*}/.."
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+
+(umask 077 && make --no-print-directory -s install DESTDIR="$root" PREFIX=/usr >/dev/null)
+
+# Directories: only those this package owns. Parents such as usr/share are
+# system directories that already exist on a real host; in this scratch root
+# some coreutils versions create them with the umask.
+bad=$( (find "$root/usr/share/cockpit/apcupsd" -type d ! -perm 0755 -printf 'usr/share/cockpit/apcupsd/%P %m\n'
+        find "$root" -type f \( \
+            \( -path '*/libexec/*' ! -perm 0755 \) -o \
+            \( ! -path '*/libexec/*' ! -perm 0644 \) \
+        \) -printf '%P %m\n') | sed 's|/ | |')
+if [ -n "$bad" ]; then
+    echo "wrong modes after install (expected dirs 0755, files 0644, monitor 0755):"
+    echo "$bad"
+    exit 1
+fi
+for f in usr/share/cockpit/apcupsd/index.html usr/share/cockpit/apcupsd/manifest.json \
+         usr/libexec/apcupsd-linev-monitor usr/lib/systemd/system/apcupsd-linev.service; do
+    [ -f "$root/$f" ] || { echo "missing: $f"; exit 1; }
+done
+grep -q '^ExecStart=/usr/libexec/apcupsd-linev-monitor$' "$root/usr/lib/systemd/system/apcupsd-linev.service" \
+    || { echo "unit ExecStart path not set"; exit 1; }
+echo "install modes ok ($(find "$root" -type f | wc -l) files)"

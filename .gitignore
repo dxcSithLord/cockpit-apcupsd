@@ -1,0 +1,16 @@
+# Please keep this file sorted (LC_COLLATE=C.UTF-8)
+*.rpm
+/Test*.html
+/Test*.json
+/Test*.log
+/Test*.log.gz
+/Test*.png
+/bots
+/cockpit-apcupsd.spec
+/cockpit-apcupsd-*.tar.xz
+/dist/
+/node_modules/
+/package-lock.json
+/test/common/
+/test/images/
+/tmp/

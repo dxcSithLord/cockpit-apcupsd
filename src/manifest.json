@@ -1,0 +1,17 @@
+{
+    "requires": {
+        "cockpit": "137"
+    },
+
+    "menu": {
+        "index": {
+            "label": "APC UPS",
+            "order": 95,
+            "keywords": [
+                {
+                    "matches": ["ups", "apcupsd", "power", "voltage", "battery", "mains"]
+                }
+            ]
+        }
+    }
+}

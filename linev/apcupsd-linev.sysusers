@@ -1,0 +1,8 @@
+# /usr/lib/sysusers.d/apcupsd-linev.conf
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# apcmon: runs the monitor and owns the log (no login, no home).
+# apclog: read-only access to the log. Add Cockpit users with:
+#   usermod -aG apclog <user>     (then log out of Cockpit and back in)
+u apcmon - "apcupsd line-voltage monitor" / /usr/sbin/nologin
+g apclog -
