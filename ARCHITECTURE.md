@@ -29,6 +29,32 @@ flowchart LR
     LOG --> LV
 ```
 
+## Boundary with apcupsd
+
+apcupsd is a separate upstream project, installed from EPEL. This project depends on
+it but does not configure, patch or extend it.
+
+| | apcupsd (upstream) | This project |
+|---|---|---|
+| Talks to the UPS | Yes (USB HID) | No |
+| Configuration | `/etc/apcupsd/apcupsd.conf` ([`apcupsd.conf(5)`][conf]) | `/etc/sysconfig/apcupsd-linev` |
+| Status interface | NIS on 127.0.0.1:3551, read with `apcaccess` ([`apcaccess(8)`][apcaccess]) | Uses `apcaccess status` only |
+| Event handling and shutdown | `apccontrol` and `/etc/apcupsd/*` scripts ([`apccontrol(8)`][apccontrol]) | None |
+| Files written | `/var/log/apcupsd.events`, `STATFILE` (`/var/log/apcupsd.status`) | `/var/log/apcupsd.linev*` only |
+| Log rotation | `/etc/logrotate.d/apcupsd` (events file, packaged by EPEL) | `/etc/logrotate.d/apcupsd-linev` |
+
+The only requirement on apcupsd's side is `NETSERVER on`, which is the default; this
+project recommends `NISIP 127.0.0.1` as well.
+
+**The status file needs no rotation.** apcupsd rewrites `STATFILE` every `STATTIME`
+seconds with the full `NAME : value` list; it does not append (checked on RHEL 9.9,
+apcupsd 3.14.14). [`apcupsd.conf(5)`][conf] notes the file is being phased out in
+favour of the NIS and `apcaccess`. This project does not read it. The history that the
+status file cannot give is what `apcupsd.linev` provides.
+
+The setup guide marks each instruction as apcupsd, OS or this project, with links to
+the source documentation: [docs/setup-guide.md](docs/setup-guide.md).
+
 ## Components
 
 | Path (installed) | Part | Purpose |
@@ -49,7 +75,7 @@ The timestamp matches `/var/log/apcupsd.events`. The other fields are TAB-separa
 in the column order of APC PowerChute's data log, plus a tag. Lines are written
 oldest first.
 
-```
+```text
 2026-11-28 11:50:45 +0000<TAB>215.0<TAB>27.2<TAB>100.0<TAB>4.0<TAB>LOW
 timestamp                     LINEV  BATTV BCHARGE LOADPCT TAG
                               (VAC)  (VDC)  (%)     (%)
@@ -249,3 +275,22 @@ and fails if eslint or stylelint were skipped.
   holds the last value until the next record. The page shows the monitor's systemd
   state next to the chart title so this is visible.
 - Group membership changes need the user to log out of Cockpit and back in.
+- Cockpit caches add-ons installed in system directories, so after changing installed
+  files log out of Cockpit and back in ([Cockpit Packages][cockpit-pkgs]). For
+  development, `make devel-install` links into `~/.local/share/cockpit`, which is not
+  cached.
+
+## References
+
+- apcupsd manual pages (3.14.14): [`apcupsd.conf(5)`][conf], [`apcaccess(8)`][apcaccess],
+  [`apccontrol(8)`][apccontrol]; project site <http://www.apcupsd.org/>
+- Cockpit guide: [Cockpit Packages][cockpit-pkgs] (package directories, manifest,
+  caching); [Cockpit Starter Kit](https://github.com/cockpit-project/starter-kit)
+  (project layout and tests)
+- PatternFly: [dark theme handbook](https://www.patternfly.org/developer-resources/dark-theme-handbook)
+- Fedora EPEL: [Getting started](https://docs.fedoraproject.org/en-US/epel/getting-started/)
+
+[conf]: https://man.archlinux.org/man/apcupsd.conf.5.en
+[apcaccess]: https://manpages.debian.org/trixie/apcupsd/apcaccess.8.en.html
+[apccontrol]: https://man.archlinux.org/man/apccontrol.8.en
+[cockpit-pkgs]: https://cockpit-project.org/guide/latest/packages

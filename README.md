@@ -17,8 +17,10 @@ PatternFly 6 CSS and fonts for the Cockpit look. There is no bundler.
 ## Requirements
 
 - RHEL 9 or similar (Fedora, CentOS Stream, AlmaLinux, Rocky) with Cockpit
-- `apcupsd` (from EPEL on RHEL) talking to the UPS, with its NIS server on
-  127.0.0.1:3551 (the default). See [docs/setup-guide.md](docs/setup-guide.md).
+- `apcupsd` (from EPEL on RHEL) talking to the UPS, with its Network Information
+  Server on (`NETSERVER on`, the default; port 3551). Setting up apcupsd itself is
+  covered in [docs/setup-guide.md](docs/setup-guide.md), which marks each step as
+  apcupsd, OS or this project and links to the apcupsd manual pages.
 
 ## Install from source
 
