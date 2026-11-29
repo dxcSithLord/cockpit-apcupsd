@@ -11,11 +11,14 @@ trap 'rm -rf "$root"' EXIT
 
 (umask 077 && make --no-print-directory -s install DESTDIR="$root" PREFIX=/usr >/dev/null)
 
-bad=$(find "$root" -mindepth 1 \( \
-        \( -type d ! -perm 0755 \) -o \
-        \( -type f -path '*/libexec/*' ! -perm 0755 \) -o \
-        \( -type f ! -path '*/libexec/*' ! -perm 0644 \) \
-      \) -printf '%m %P\n')
+# Directories: only those this package owns. Parents such as usr/share are
+# system directories that already exist on a real host; in this scratch root
+# some coreutils versions create them with the umask.
+bad=$( (find "$root/usr/share/cockpit/apcupsd" -type d ! -perm 0755 -printf 'usr/share/cockpit/apcupsd/%P %m\n'
+        find "$root" -type f \( \
+            \( -path '*/libexec/*' ! -perm 0755 \) -o \
+            \( ! -path '*/libexec/*' ! -perm 0644 \) \
+        \) -printf '%P %m\n') | sed 's|/ | |')
 if [ -n "$bad" ]; then
     echo "wrong modes after install (expected dirs 0755, files 0644, monitor 0755):"
     echo "$bad"
