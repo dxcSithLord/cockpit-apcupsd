@@ -11,7 +11,7 @@
 // usage: tools/vendor-patternfly.mjs <node_modules/@patternfly/patternfly> <outdir>
 
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 
 const [src, out] = process.argv.slice(2);
@@ -75,12 +75,21 @@ function bundle(files, outName) {
 const pkg = JSON.parse(readFileSync(join(srcRoot, "package.json"), "utf8"));
 bundle(["patternfly-base.css"], "patternfly-base.css");
 bundle(COMPONENTS.map(c => `components/${c}/${kebab(c)}.css`), "components.css");
-const licence = ["LICENSE.txt", "LICENSE"].find(f => existsSync(join(srcRoot, f)));
-if (!licence) {
-    console.error("error: PatternFly licence file not found");
-    process.exit(1);
+// Ship PatternFly's licence with the copied files. Use the package's own
+// licence file if it has one; otherwise record its declared licence.
+const licence = readdirSync(srcRoot).find(f => /^licen[cs]e(\.(md|txt))?$/i.test(f));
+if (licence) {
+    copyFileSync(join(srcRoot, licence), join(outRoot, "LICENSE.txt"));
+} else {
+    if (pkg.license !== "MIT") {
+        console.error("error: unexpected PatternFly licence:", pkg.license);
+        process.exit(1);
+    }
+    console.warn("note: no licence file in package; files:", readdirSync(srcRoot).join(" "));
+    writeFileSync(join(outRoot, "LICENSE.txt"),
+                  `@patternfly/patternfly ${pkg.version}\nLicense: MIT (SPDX: ${pkg.license}), as declared in its package.json.\n` +
+                  "Full text: https://github.com/patternfly/patternfly/blob/main/LICENSE\n");
 }
-copyFileSync(join(srcRoot, licence), join(outRoot, "LICENSE.txt"));
 
 for (const f of ["patternfly-base.css", "components.css", "LICENSE.txt", ...[...copied].map(p => relative(outRoot, p))].sort())
     sums.push(sha256(join(outRoot, f)) + "  " + f);
