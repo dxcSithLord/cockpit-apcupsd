@@ -135,12 +135,13 @@ The monitor needs four of those values per sample (LINEV, BATTV, BCHARGE, LOADPC
 Two design choices follow, both decided by measurement.
 
 **1. One `apcaccess status` call, not one `apcaccess -p FIELD` call per value.**
-A real `apcaccess status` takes about **7 ms** on the target RHEL 9 host (process
-start, NIS connection and reply), far more than anything else in a sample. Four
-calls would take about 28 ms, open four NIS connections per second instead of one
-(345,600 a day instead of 86,400), and read the four values at four slightly
-different moments instead of one consistent snapshot. They also depend on the
-optional `-p`/`-u` flags.
+On the target RHEL 9 host a full `apcaccess status` takes about **7 ms**, and
+`apcaccess -p LINEV -u` (one value) about **6 ms**. Nearly all of the cost is
+starting the program and connecting to apcupsd, not the size of the reply, so
+asking for less data saves almost nothing. Four `-p` calls would take about 24 ms,
+open four NIS connections per second instead of one (345,600 a day instead of
+86,400), and read the four values at four slightly different moments instead of one
+consistent snapshot.
 
 **2. Parse with one bash `while` loop over every line, not `grep` first.**
 The loop runs inside the shell at about 10 µs per line. Filtering with `grep` first
@@ -156,13 +157,15 @@ adds a process that can fail.
 | `while` loop over all 37 lines (the monitor's parse) | ~0.4–0.5 ms | 10⁻⁴ s | workspace |
 | Starting a small external program (e.g. `grep`) | ~1.5–2 ms | 10⁻³ s | workspace |
 | `grep` as a separate step, then loop over 5 lines | ~2.5 ms | 10⁻³ s | workspace |
-| **One `apcaccess status` call** | **~7 ms** wall, ~6 ms CPU | 10⁻² s | RHEL 9 host |
-| Four `apcaccess -p` calls (estimated, 4 × 7 ms) | ~28 ms | 10⁻² s | derived |
+| **One `apcaccess status` call** (all ~37–50 values) | **~7 ms** wall, ~6 ms CPU | 10⁻² s | RHEL 9 host |
+| One `apcaccess -p LINEV -u` call (one value) | ~6 ms wall, ~5 ms CPU | 10⁻² s | RHEL 9 host |
+| Four `apcaccess -p` calls (4 × 6 ms) | ~24 ms | 10⁻² s | derived from the above |
 | Sample interval (`INTERVAL=1`) | 1 s | 10⁰ s | |
 
 "Workspace" is the development VM (Intel Xeon 2.1 GHz, bash 5.2, 2000 samples per
-figure). "RHEL 9 host" is `time apcaccess status`, repeated four times with the same
-result. The other figures should be in proportion on the target, but
+figure). "RHEL 9 host" is `time apcaccess status` (four runs) and
+`time apcaccess -p LINEV -u` (three runs) on apcupsd 3.14.14 from EPEL, each giving
+the same result every time. The other figures should be in proportion on the target, but
 `tools/bench-apcaccess.sh` measures all three methods there directly.
 
 **Result:** the monitor's path (one call, then the full loop) costs about 7.5 ms per
