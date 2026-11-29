@@ -52,7 +52,6 @@ export default [
             "@stylistic/no-multi-spaces": ["error", { ignoreEOLComments: true }],
             "@stylistic/no-multiple-empty-lines": ["error", { max: 1, maxEOF: 0 }],
             "@stylistic/no-trailing-spaces": "error",
-            "@stylistic/object-curly-spacing": ["error", "always"],
             "@stylistic/padded-blocks": ["error", "never"],
             "@stylistic/space-before-blocks": "error",
             "@stylistic/space-in-parens": "error",
