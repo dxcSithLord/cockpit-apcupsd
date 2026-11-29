@@ -123,6 +123,61 @@ flowchart TD
 
 Voltages are compared as integer tenths of a volt; digits past 0.1 V are truncated.
 
+### Reading values from apcupsd
+
+Both the monitor and the Status tab run **`apcaccess status`**. Here `status` is
+`apcaccess`'s command name, not the status file: each call connects to apcupsd's
+Network Information Server (127.0.0.1:3551) and receives the daemon's *current*
+values as about 37–50 `NAME : value` lines ([`apcaccess(8)`][apcaccess]). Nothing
+reads `/var/log/apcupsd.status`.
+
+The monitor needs four of those values per sample (LINEV, BATTV, BCHARGE, LOADPCT).
+Two design choices follow, both decided by measurement.
+
+**1. One `apcaccess status` call, not one `apcaccess -p FIELD` call per value.**
+A real `apcaccess status` takes about **7 ms** on the target RHEL 9 host (process
+start, NIS connection and reply), far more than anything else in a sample. Four
+calls would take about 28 ms, open four NIS connections per second instead of one
+(345,600 a day instead of 86,400), and read the four values at four slightly
+different moments instead of one consistent snapshot. They also depend on the
+optional `-p`/`-u` flags.
+
+**2. Parse with one bash `while` loop over every line, not `grep` first.**
+The loop runs inside the shell at about 10 µs per line. Filtering with `grep` first
+shortens the loop from ~37 lines to 5, saving ~0.3 ms, but `grep` is itself an
+external program, so it adds back between ~0.3 ms (in a pipeline, where it starts
+alongside `apcaccess`) and ~2 ms (as a separate step). It is never faster, and it
+adds a process that can fail.
+
+| Step, per sample | Time | Order of magnitude | Measured on |
+|---|---|---|---|
+| Loop body, one line | ~10 µs | 10⁻⁵ s | workspace |
+| `while` loop over 5 pre-filtered lines | ~0.07 ms | 10⁻⁴ s | workspace |
+| `while` loop over all 37 lines (the monitor's parse) | ~0.4–0.5 ms | 10⁻⁴ s | workspace |
+| Starting a small external program (e.g. `grep`) | ~1.5–2 ms | 10⁻³ s | workspace |
+| `grep` as a separate step, then loop over 5 lines | ~2.5 ms | 10⁻³ s | workspace |
+| **One `apcaccess status` call** | **~7 ms** wall, ~6 ms CPU | 10⁻² s | RHEL 9 host |
+| Four `apcaccess -p` calls (estimated, 4 × 7 ms) | ~28 ms | 10⁻² s | derived |
+| Sample interval (`INTERVAL=1`) | 1 s | 10⁰ s | |
+
+"Workspace" is the development VM (Intel Xeon 2.1 GHz, bash 5.2, 2000 samples per
+figure). "RHEL 9 host" is `time apcaccess status`, repeated four times with the same
+result. The other figures should be in proportion on the target, but
+`tools/bench-apcaccess.sh` measures all three methods there directly.
+
+**Result:** the monitor's path (one call, then the full loop) costs about 7.5 ms per
+1 s sample, under 1 % of one CPU core, and `apcaccess` is about 95 % of that. The
+`grep` and per-field alternatives would only add cost. Everything is two orders of
+magnitude below the 1 s interval, so the choice is about efficiency, simplicity and
+snapshot consistency, not whether samples keep up.
+
+To measure the real `apcaccess` on your UPS host (read-only, a few seconds):
+
+```bash
+tools/bench-apcaccess.sh          # 200 samples of each method
+tools/bench-apcaccess.sh 1000
+```
+
 ### Midnight rotation
 
 ```mermaid
@@ -318,7 +373,8 @@ and fails if eslint or stylelint were skipped.
 
 ## Limitations
 
-- The real sample period is `INTERVAL` plus the apcaccess run time (about 1.05 s).
+- The real sample period is `INTERVAL` plus the time for one `apcaccess` call and the
+  parse: about 1.008 s on the target host (see "Reading values from apcupsd").
 - apcaccess reports apcupsd's cached values; polling faster than apcupsd refreshes
   adds nothing.
 - If the monitor is killed without writing STOP (for example `kill -9`), the chart
