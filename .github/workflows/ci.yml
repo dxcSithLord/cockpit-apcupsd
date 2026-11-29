@@ -35,6 +35,9 @@ jobs:
       - name: Cockpit static-code (eslint, stylelint, ruff, JSON, CSP, SPDX)
         run: make codecheck
 
+      - name: Committed PatternFly copy matches the pinned version
+        run: make vendor-check
+
       - name: Fail if eslint or stylelint were skipped
         run: |
           test/common/static-code --tap | tee static-code.tap
@@ -52,9 +55,11 @@ jobs:
       - name: Validate AppStream metadata
         run: appstream-util validate-relax --nonet org.cockpit_project.apcupsd.metainfo.xml
 
-      - name: Build dist/ (vendors PatternFly)
+      - name: Build dist/ without npm (as on a server)
         run: |
+          rm -rf node_modules dist
           make
+          test ! -e node_modules    # the build must not need npm
           cat dist/vendor/patternfly/VERSION
           cat dist/vendor/patternfly/SHA256SUMS
 

@@ -25,12 +25,14 @@ PatternFly 6 CSS and fonts for the Cockpit look. There is no bundler.
 
 ## Install from source
 
-On a machine with `make`, `git` and `npm` (to fetch PatternFly):
+Only `make` and `git` are needed. Node.js and npm are **not** needed to build or
+install: the pinned PatternFly files are committed in `vendor/patternfly/`, and
+`make` checks their SHA-256 sums before using them.
 
 ```bash
 git clone https://github.com/dxcSithLord/cockpit-apcupsd
 cd cockpit-apcupsd
-make                            # builds dist/ (copies PatternFly CSS)
+make                            # builds dist/ from src/ and vendor/patternfly/
 sudo make install PREFIX=/usr   # modes, SELinux labels, accounts, upgrades (see below)
 sudo systemctl daemon-reload
 sudo systemctl enable --now apcupsd-linev.service apcupsd-linev-rotate.timer
@@ -123,6 +125,20 @@ any particular installation.
 
 ## Development
 
+Development tasks need Node.js and npm (`make codecheck` installs the lint tools).
+
+### Updating PatternFly
+
+`vendor/patternfly/` is generated, never edited by hand. To move to a new version:
+
+1. Change the `@patternfly/patternfly` version in `package.json` (Dependabot opens
+   these pull requests).
+2. Regenerate the files: either run `make vendor` on a machine with npm, or push the
+   change to a branch named `vendor/<anything>`. The `vendor-patternfly` workflow then
+   runs `make vendor` and commits the result to that branch.
+3. Open a pull request. CI's `make vendor-check` confirms the committed files are
+   exactly what the pinned version produces.
+
 ```bash
 make devel-install     # links dist/ into ~/.local/share/cockpit/apcupsd
 make codecheck         # Cockpit static-code: eslint, stylelint, ruff, JSON, CSP, SPDX
@@ -139,4 +155,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works, and
 
 GPL-3.0-or-later. `src/theme.js` is adapted from Cockpit and stays
 LGPL-2.1-or-later. The vendored PatternFly CSS is MIT, and the fonts it bundles are
-OFL-1.1 (a licence note is written to `dist/vendor/patternfly/`).
+OFL-1.1 (licence note in `vendor/patternfly/LICENSE.txt`).

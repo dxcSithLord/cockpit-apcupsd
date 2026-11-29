@@ -228,11 +228,21 @@ JavaScript.
 **Reused from the installed Cockpit:** `cockpit.js` (the bridge API) and the user's
 theme setting (`shell:style`).
 
-**Vendored:** a pinned subset of `@patternfly/patternfly` CSS (base plus the
-components used) and the fonts it references (Red Hat Text/Display/Mono), copied by
-`tools/vendor-patternfly.mjs` with SHA-256 sums. Cockpit
+**Vendored and committed:** a pinned subset of `@patternfly/patternfly` CSS (base
+plus the components used) and the fonts it references (Red Hat Text/Display/Mono),
+in `vendor/patternfly/` with `SHA256SUMS`, `VERSION` and a licence note. Cockpit
 deprecated `base1/patternfly.css` in version 221 and removed it in 273, so plugins
-ship their own copy.
+ship their own copy. Cockpit's own pages compile the PatternFly rules they need
+into their internal stylesheets, but those are not an interface for add-ons and
+change with every Cockpit update.
+
+Committing the copy means building and installing need only `make`: `make` verifies
+the checksums and copies `src/` and `vendor/patternfly/` into `dist/`. npm is used
+only to *refresh* the copy (`make vendor`, which runs `tools/vendor-patternfly.mjs`)
+and for the lint tools. CI's `make vendor-check` regenerates the copy from the
+version pinned in `package.json` and fails on any difference. The
+`vendor-patternfly` workflow regenerates it on `vendor/*` branches, so an update
+never needs npm on a workstation.
 
 ### Data flow on the Line voltage tab
 
@@ -355,7 +365,7 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Content security policy (OWASP A05) | The manifest sets no policy, so Cockpit's strict default applies (no inline script). `test/check-manifest-csp` and Cockpit's static-code fail on `unsafe-*`. |
 | Input validation | Log lines must match a strict pattern; anything else is counted as skipped. Monitor settings and UPS values are regex-validated. |
 | Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). |
-| Supply chain | No runtime npm code. PatternFly CSS is pinned to one version, recorded with SHA-256 sums, and shipped with its licence. |
+| Supply chain | No runtime npm code, and no npm at build or install time. PatternFly CSS is pinned to one version, committed with SHA-256 sums (checked on every build, and against a fresh regeneration in CI), and shipped with its licence. |
 | Audit and availability (AU-9) | Logs are 0640, rotated daily, kept 31 days, and only `apcmon` can write them. |
 
 ## Testing
@@ -368,6 +378,7 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Live mode end-to-end | `make linev-check` | Real monitor, real `tail -F`, several rotations, output fed through `LiveFeed` in random-sized pieces: the live series must equal the files, END lines excepted |
 | Migration | `make linev-check` | `apcupsd-linev-migrate` against a scratch root with leftover files: `--check` changes nothing, files are backed up, a second run is a no-op, unrelated files are untouched |
 | ShellCheck | `make shellcheck` | Monitor and test scripts |
+| Vendored PatternFly | `make vendor-check` | Committed `vendor/patternfly/` equals a fresh copy of the pinned version; every build also checks `SHA256SUMS` |
 | Install modes | `make install-check` | Install under `umask 077`; every page file 0644, dirs 0755 (prevents "NOT FOUND") |
 | Integration | `make check` | `test/check-application` on a Cockpit test VM (Cockpit testlib), as in the Starter Kit; includes SELinux label and mode checks |
 
