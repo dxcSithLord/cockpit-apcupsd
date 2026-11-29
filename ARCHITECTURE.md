@@ -373,6 +373,7 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Test | Command | Covers |
 |---|---|---|
 | Cockpit static checks | `make codecheck` | Cockpit's `test/common/static-code` (as in the Starter Kit): eslint, stylelint, ruff, JSON, unsafe CSP, SPDX headers, translatable strings; plus the manifest CSP check |
+| | | ESLint 10 with `eslint.config.js`: the Starter Kit rules plus the core of `standard` via `@stylistic`. Cockpit itself still uses ESLint 8 with `eslint-config-standard`, which does not support ESLint 9 or 10; this project moved on because ESLint 8 has been end-of-life since 2024-10-05. |
 | Unit tests | `make unit-check` | `linev-core.js`: parsing, gaps, envelope, stats, file choice, ticks (Node's built-in test runner) |
 | Monitor tests | `make linev-check` | Monitor against a mock UPS: tags, limits, comms loss, rotation with and without SIGHUP, repeated renames at random moments (no record in the wrong file, none lost), hysteresis, bad settings |
 | Live mode end-to-end | `make linev-check` | Real monitor, real `tail -F`, several rotations, output fed through `LiveFeed` in random-sized pieces: the live series must equal the files, END lines excepted |

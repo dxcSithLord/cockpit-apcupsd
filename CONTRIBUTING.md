@@ -26,6 +26,9 @@ KVM; run them if you change the page's behaviour.
 
 ## Code style
 
-JavaScript follows Cockpit's ESLint configuration (4-space indent, semicolons,
-`standard` rules). CSS follows `stylelint-config-standard` with Cockpit's relaxations.
-Python tests follow Cockpit's ruff settings in `pyproject.toml`.
+JavaScript follows `eslint.config.js` (ESLint 10, flat config). It keeps the rule
+settings of Cockpit's Starter Kit (4-space indent, semicolons) and the core of the
+`standard` style, expressed with `@stylistic/eslint-plugin`, because
+`eslint-config-standard` only supports the end-of-life ESLint 8. CSS follows
+`stylelint-config-standard` with Cockpit's relaxations. Python tests follow
+Cockpit's ruff settings in `pyproject.toml`.
