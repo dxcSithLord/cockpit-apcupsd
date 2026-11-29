@@ -33,16 +33,39 @@ all: dist
 # Build
 #
 
+# npm is needed only by developers: for the lint tools (codecheck) and to
+# refresh the vendored PatternFly copy (vendor). Building and installing the
+# page needs only make, because vendor/patternfly/ is committed.
+NPM_CHECK = command -v npm >/dev/null || { \
+	echo "npm is not installed. It is only needed for 'make $@' (developer task)."; \
+	echo "Building and installing need no npm: run 'make' and 'sudo make install'."; exit 1; }
+
 node_modules: package.json
+	@$(NPM_CHECK)
 	npm install --ignore-scripts --no-audit --no-fund
 	@touch $@
 
-# The page itself needs no build; dist/ is src/ plus the vendored PatternFly CSS.
-dist: node_modules $(addprefix src/,$(SRC_FILES)) tools/vendor-patternfly.mjs
+# Refresh the committed PatternFly copy from the version pinned in package.json.
+vendor: node_modules tools/vendor-patternfly.mjs
+	rm -rf vendor/patternfly
+	node tools/vendor-patternfly.mjs $(PF_DIR) vendor/patternfly
+
+# CI: the committed copy must be exactly what the pinned version produces.
+vendor-check: node_modules tools/vendor-patternfly.mjs
+	rm -rf tmp/vendor-check
+	node tools/vendor-patternfly.mjs $(PF_DIR) tmp/vendor-check
+	diff -r vendor/patternfly tmp/vendor-check
+	rm -rf tmp/vendor-check
+	@echo "vendor/patternfly matches @patternfly/patternfly $$(cat vendor/patternfly/VERSION)"
+
+# The page itself needs no build: dist/ is src/ plus the committed PatternFly
+# copy, whose checksums are verified first.
+dist: $(addprefix src/,$(SRC_FILES)) vendor/patternfly/SHA256SUMS
+	cd vendor/patternfly && sha256sum --quiet --strict -c SHA256SUMS
 	rm -rf dist
-	mkdir -p dist
+	mkdir -p dist/vendor
 	cp $(addprefix src/,$(SRC_FILES)) dist/
-	node tools/vendor-patternfly.mjs $(PF_DIR) dist/vendor/patternfly
+	cp -r vendor/patternfly dist/vendor/patternfly
 	@touch $@
 
 clean:
@@ -195,5 +218,5 @@ rpm: $(TARFILE) $(SPEC)
 print-version:
 	@echo "$(VERSION)"
 
-.PHONY: all clean install install-cockpit install-linev install-check devel-install devel-uninstall \
+.PHONY: vendor vendor-check all clean install install-cockpit install-linev install-check devel-install devel-uninstall \
 	bots vm prepare-check codecheck unit-check linev-check shellcheck check-local check dist-tar srpm rpm print-version

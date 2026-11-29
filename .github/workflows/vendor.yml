@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Regenerates the committed PatternFly copy (vendor/patternfly/) from the
+# version pinned in package.json, and commits it to the same branch.
+#
+# Runs only on branches named vendor/* (push, or manual run on such a branch),
+# so main is never written to directly; the result goes through a pull request
+# where CI's vendor-check confirms it matches the pinned version.
+name: vendor-patternfly
+
+on:
+  push:
+    branches: ['vendor/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vendor:
+    if: startsWith(github.ref_name, 'vendor/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write          # to push the generated files to this vendor/* branch
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Generate vendor/patternfly from the pinned version
+        run: make vendor
+
+      - name: Commit if changed (vendor/patternfly only)
+        run: |
+          git add -- vendor/patternfly
+          if git diff --cached --quiet; then
+            echo "vendor/patternfly is already up to date"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Vendor @patternfly/patternfly $(cat vendor/patternfly/VERSION)"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

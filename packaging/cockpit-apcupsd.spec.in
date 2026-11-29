@@ -39,7 +39,8 @@ outside the configured limits are always logged. Logs rotate daily at midnight.
 %autosetup -n %{name}
 
 %build
-# Nothing to build: the release tarball contains the ready-to-install dist/.
+# Copies src/ and the committed PatternFly files (checksums verified); no npm.
+make dist
 
 %install
 %make_install PREFIX=%{_prefix} SYSCONFDIR=%{_sysconfdir} UNITDIR=%{_unitdir}
