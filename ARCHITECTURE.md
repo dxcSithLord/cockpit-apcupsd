@@ -1,0 +1,209 @@
+# Architecture
+
+cockpit-apcupsd has two parts:
+
+1. **apcupsd-linev**: a small hardened systemd service that logs the UPS line input
+   voltage only when it changes, with start and end records for each day.
+2. **The Cockpit page** ("APC UPS"): live UPS status, and a chart of the logged
+   voltage over any date/time range, with the statutory limits drawn on it.
+
+Neither part changes apcupsd or its own files. Both talk to apcupsd only through
+its local Network Information Server (NIS) on 127.0.0.1:3551.
+
+## Overview
+
+```mermaid
+flowchart LR
+    UPS[APC UPS] -->|USB HID| APCUPSD[apcupsd<br/>NIS 127.0.0.1:3551]
+    APCUPSD --> EV[/var/log/apcupsd.events/]
+    APCUPSD -->|apcaccess status, every 1 s| MON[apcupsd-linev-monitor<br/>user apcmon]
+    MON -->|changes and boundaries only| LOG[/var/log/apcupsd.linev*<br/>0640 apcmon:apclog/]
+    TIMER[apcupsd-linev-rotate.timer<br/>00:00:00] --> LR[logrotate]
+    LR -->|rename + create| LOG
+    LR -->|reload = SIGHUP| MON
+    subgraph Cockpit[Cockpit page, logged-in user in group apclog]
+        ST[Status tab<br/>apcaccess status every 5 s]
+        LV[Line voltage tab<br/>read range + tail -F live]
+    end
+    APCUPSD --> ST
+    LOG --> LV
+```
+
+## Components
+
+| Path (installed) | Part | Purpose |
+|---|---|---|
+| `/usr/share/cockpit/apcupsd/` | page | `index.html`, `apcupsd.js` (UI), `linev-core.js` (pure log logic), `theme.js`, `apcupsd.css`, `vendor/patternfly/` |
+| `/usr/share/metainfo/org.cockpit_project.apcupsd.metainfo.xml` | page | AppStream metadata, so software centres list the add-on |
+| `/usr/libexec/apcupsd-linev-monitor` | monitor | Bash monitor: polls apcupsd, decides what to log |
+| `/usr/lib/systemd/system/apcupsd-linev.service` | monitor | Runs the monitor as `apcmon` with systemd sandboxing |
+| `/usr/lib/systemd/system/apcupsd-linev-rotate.{service,timer}` | monitor | Rotates the log at exactly 00:00:00 |
+| `/usr/lib/sysusers.d/apcupsd-linev.conf` | monitor | Declares user `apcmon` and read-only group `apclog` |
+| `/usr/lib/tmpfiles.d/apcupsd-linev.conf` | monitor | Creates `/var/log/apcupsd.linev` (0640 apcmon:apclog) if missing |
+| `/etc/logrotate.d/apcupsd-linev` | monitor | Daily, 31 days, dated names, gzip, SIGHUP to the monitor |
+| `/etc/sysconfig/apcupsd-linev` | both | `INTERVAL`, `HYSTERESIS`, `LINEV_MIN`, `LINEV_MAX`, `NIS_HOST`, `LOGFILE`; mode 0644 so the page can read the limits |
+
+## Log format
+
+The timestamp matches `/var/log/apcupsd.events`. The other fields are TAB-separated,
+in the column order of APC PowerChute's data log, plus a tag. Lines are written
+oldest first.
+
+```
+2026-11-28 11:50:45 +0000<TAB>215.0<TAB>27.2<TAB>100.0<TAB>4.0<TAB>LOW
+timestamp                     LINEV  BATTV BCHARGE LOADPCT TAG
+                              (VAC)  (VDC)  (%)     (%)
+```
+
+`NA` means the value was not available: always on `COMMLOST`, and for any field
+the UPS model does not report.
+
+| Tag | Written when | Values |
+|---|---|---|
+| `START` | Service start; recovery after COMMLOST; first line of each new day's file | Current reading (at rotation: the level carried over) |
+| `CHANGE` | Inside the band, moved more than `HYSTERESIS` from the logged level | Current reading |
+| `HOLD` | Before a new record, if the old level lasted more than one sample | Logged level, time of its last sample |
+| `LOW` / `HIGH` | **Every** sample below `LINEV_MIN` / above `LINEV_MAX` | Current reading |
+| `NORMAL` | First sample back inside the band | Current reading |
+| `END` | Last line of a day's file, at rotation | Logged level, rotation time |
+| `COMMLOST` | apcaccess fails, times out (5 s) or reports COMMLOST; written once | `NA` |
+| `STOP` | Service stopped | Logged level, stop time |
+
+HOLD, END and STOP repeat the *logged* level, so plots stay flat even with
+`HYSTERESIS` above 0.
+
+### Monitor decision logic (per sample)
+
+```mermaid
+flowchart TD
+    A[read apcaccess status] -->|fail| B{COMMLOST already written?}
+    B -->|no| C[HOLD if due, write COMMLOST, forget level]
+    B -->|yes| Z[sleep INTERVAL]
+    A -->|ok| D{level logged?}
+    D -->|no| E[write START]
+    D -->|yes| F{outside limits now,<br/>or last logged outside?}
+    F -->|yes| G[HOLD if due, write LOW / HIGH / NORMAL]
+    F -->|no| H{moved more than HYSTERESIS?}
+    H -->|yes| I[HOLD if due, write CHANGE]
+    H -->|no| J[remember sample, write nothing]
+    C --> Z
+    E --> Z
+    G --> Z
+    I --> Z
+    J --> Z
+```
+
+Voltages are compared as integer tenths of a volt; digits past 0.1 V are truncated.
+
+### Midnight rotation
+
+```mermaid
+sequenceDiagram
+    participant T as rotate.timer 00:00:00
+    participant L as logrotate
+    participant M as monitor (log open on fd 3)
+    participant F as /var/log/apcupsd.linev
+    T->>L: logrotate /etc/logrotate.d/apcupsd-linev
+    L->>F: rename to apcupsd.linev-YYYYMMDD (the day it covers)
+    L->>F: create new file 0640 apcmon:apclog
+    L->>M: systemctl reload (SIGHUP)
+    M->>M: write END through the old fd (lands in the rotated file)
+    M->>F: reopen, write START with the same timestamp
+    Note over L: delaycompress: gzip happens the next day
+```
+
+- The monitor keeps the file open, so END always lands in the rotated file. This is
+  why `copytruncate` is not used: it can lose lines written between copy and truncate.
+- The dedicated timer shares logrotate's default state file, so the normal daily
+  logrotate run (up to an hour after midnight) sees the file is already rotated.
+
+## The Cockpit page
+
+### Files and loading
+
+`index.html` loads, in order: the vendored PatternFly 6 CSS, `apcupsd.css`,
+Cockpit's own `../base1/cockpit.js`, `theme.js`, then `apcupsd.js` as an ES module
+which imports `linev-core.js`. There is no bundler and no build step for the
+JavaScript.
+
+**Reused from the installed Cockpit:** `cockpit.js` (the bridge API), the Red Hat
+fonts under `../../static/fonts`, and the user's theme setting (`shell:style`).
+
+**Vendored:** a pinned subset of `@patternfly/patternfly` CSS (base plus the
+components used), copied by `tools/vendor-patternfly.mjs` with SHA-256 sums. Cockpit
+deprecated `base1/patternfly.css` in version 221 and removed it in 273, so plugins
+ship their own copy.
+
+### Data flow on the Line voltage tab
+
+```mermaid
+sequenceDiagram
+    participant P as apcupsd.js
+    participant B as cockpit-bridge (as the user)
+    participant D as /var/log
+    P->>B: spawn find /var/log -maxdepth 1 -name apcupsd.linev*
+    B-->>P: file names
+    P->>P: pickFiles(): validate names, choose days in range
+    loop each chosen file
+        P->>B: spawn cat -- FILE, or gzip -dc -- FILE.gz
+        B-->>P: text
+    end
+    P->>P: parse, sort, draw step chart + stats
+    opt Live (range ends now)
+        P->>B: spawn tail -F -n +N -- /var/log/apcupsd.linev
+        B-->>P: new lines as they are written
+        P->>P: append, redraw once a second
+    end
+```
+
+- `tail -n +N` continues exactly after the N lines already read, so nothing is
+  missed or duplicated; `-F` keeps following across the midnight rotation.
+- The chart is drawn on a `<canvas>`. Each pixel column holds the min, max, first and
+  last value of the step data that falls in it, so a one-second excursion still
+  shows on a 31-day chart. Parts of the line beyond the limits are redrawn in the
+  danger colour.
+- Colours come from PatternFly tokens (with fallbacks), so the chart follows the
+  light/dark theme; it redraws when the theme class changes.
+- Ranges are limited to 31 days, matching log retention.
+
+### Status tab
+
+Runs `/usr/sbin/apcaccess status` every 5 seconds while the tab is visible, shows key
+fields (model, status, line voltage, load, charge, runtime, transfer points and
+reason) and the full output in a collapsible block.
+
+## Security
+
+| Control | How |
+|---|---|
+| Least privilege (AC-6) | Monitor runs as non-login `apcmon` with no capabilities; the page runs as the logged-in user and needs only membership of `apclog` to read logs. No administrative access is needed. |
+| Command injection (OWASP A03, CWE-78) | Every command uses `cockpit.spawn()` with a fixed argument array and no shell. The only variable argument is a log file name that must match `^apcupsd\.linev(-\d{8})?(\.gz)?$` and is passed after `--`. |
+| Cross-site scripting (CWE-79) | All system text is written with `textContent`; no `innerHTML`. |
+| Content security policy (OWASP A05) | The manifest sets no policy, so Cockpit's strict default applies (no inline script). `test/check-manifest-csp` and Cockpit's static-code fail on `unsafe-*`. |
+| Input validation | Log lines must match a strict pattern; anything else is counted as skipped. Monitor settings and UPS values are regex-validated. |
+| Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). |
+| Supply chain | No runtime npm code. PatternFly CSS is pinned to one version, recorded with SHA-256 sums, and shipped with its licence. |
+| Audit and availability (AU-9) | Logs are 0640, rotated daily, kept 31 days, and only `apcmon` can write them. |
+
+## Testing
+
+| Test | Command | Covers |
+|---|---|---|
+| Cockpit static checks | `make codecheck` | Cockpit's `test/common/static-code` (as in the Starter Kit): eslint, stylelint, ruff, JSON, unsafe CSP, SPDX headers, translatable strings; plus the manifest CSP check |
+| Unit tests | `make unit-check` | `linev-core.js`: parsing, gaps, envelope, stats, file choice, ticks (Node's built-in test runner) |
+| Monitor tests | `make linev-check` | Monitor against a mock UPS: tags, limits, comms loss, rotation, hysteresis, bad settings |
+| ShellCheck | `make shellcheck` | Monitor and test scripts |
+| Integration | `make check` | `test/check-application` on a Cockpit test VM (Cockpit testlib), as in the Starter Kit |
+
+GitHub Actions runs everything except `make check` on every push and pull request,
+and fails if eslint or stylelint were skipped.
+
+## Limitations
+
+- The real sample period is `INTERVAL` plus the apcaccess run time (about 1.05 s).
+- apcaccess reports apcupsd's cached values; polling faster than apcupsd refreshes
+  adds nothing.
+- If the monitor is killed without writing STOP (for example `kill -9`), the chart
+  holds the last value until the next record. The page shows the monitor's systemd
+  state next to the chart title so this is visible.
+- Group membership changes need the user to log out of Cockpit and back in.

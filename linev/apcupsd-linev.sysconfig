@@ -1,0 +1,21 @@
+# /etc/sysconfig/apcupsd-linev - settings for apcupsd-linev-monitor
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Restart the service after editing: systemctl restart apcupsd-linev
+
+# Seconds between readings (integer, 1-3600).
+INTERVAL=1
+
+# Volts the reading must move by (more than) to log a CHANGE inside the band.
+# 0 = log every step. Readings outside the limits are ALWAYS logged.
+HYSTERESIS=0
+
+# UK statutory supply band: 230 V -6% / +10% (ESQCR 2002).
+LINEV_MIN=216.2
+LINEV_MAX=253.0
+
+# apcupsd Network Information Server (NIS) address.
+NIS_HOST=127.0.0.1:3551
+
+# Log file. If changed, also update /etc/logrotate.d/apcupsd-linev and
+# /usr/lib/tmpfiles.d/apcupsd-linev.conf.
+LOGFILE=/var/log/apcupsd.linev

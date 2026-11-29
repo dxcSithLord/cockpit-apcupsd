@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title translate="yes">APC UPS</title>
+  <!-- PatternFly 6 (vendored, see Makefile "vendor"); Cockpit no longer ships it for plugins -->
+  <link rel="stylesheet" href="vendor/patternfly/patternfly-base.css" />
+  <link rel="stylesheet" href="vendor/patternfly/components.css" />
+  <link rel="stylesheet" href="apcupsd.css" />
+  <script src="../base1/cockpit.js"></script>
+  <script src="theme.js"></script>
+  <script type="module" src="apcupsd.js"></script>
+</head>
+<body class="pf-v6-m-tabular-nums">
+  <main class="ups-page">
+    <div class="pf-v6-c-tabs" id="tabs">
+      <ul class="pf-v6-c-tabs__list" role="tablist">
+        <li class="pf-v6-c-tabs__item pf-m-current" role="presentation">
+          <button type="button" class="pf-v6-c-tabs__link" role="tab" id="tab-status"
+                  aria-controls="panel-status" aria-selected="true">
+            <span class="pf-v6-c-tabs__item-text" translate="yes">Status</span>
+          </button>
+        </li>
+        <li class="pf-v6-c-tabs__item" role="presentation">
+          <button type="button" class="pf-v6-c-tabs__link" role="tab" id="tab-linev"
+                  aria-controls="panel-linev" aria-selected="false">
+            <span class="pf-v6-c-tabs__item-text" translate="yes">Line voltage</span>
+          </button>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Status: live apcaccess output -->
+    <section class="pf-v6-c-card ups-card" id="panel-status" role="tabpanel" aria-labelledby="tab-status">
+      <div class="pf-v6-c-card__header">
+        <div class="pf-v6-c-card__title">
+          <h2 class="pf-v6-c-card__title-text" id="ups-model" translate="yes">APC UPS</h2>
+        </div>
+        <span class="ups-meta" id="status-updated"></span>
+      </div>
+      <div class="pf-v6-c-card__body">
+        <div class="pf-v6-c-alert pf-m-danger pf-m-inline ups-hidden" id="status-error" role="alert">
+          <p class="pf-v6-c-alert__title" id="status-error-text"></p>
+        </div>
+        <dl class="pf-v6-c-description-list pf-m-horizontal pf-m-2-col-on-lg" id="status-fields"></dl>
+        <details class="ups-raw">
+          <summary translate="yes">Full apcaccess output</summary>
+          <pre id="status-raw"></pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- Line voltage: chart of /var/log/apcupsd.linev* -->
+    <section class="pf-v6-c-card ups-card ups-hidden" id="panel-linev" role="tabpanel" aria-labelledby="tab-linev">
+      <div class="pf-v6-c-card__header">
+        <div class="pf-v6-c-card__title">
+          <h2 class="pf-v6-c-card__title-text" translate="yes">Line input voltage</h2>
+        </div>
+        <span class="pf-v6-c-label pf-m-outline" id="monitor-state"><span class="pf-v6-c-label__content"><span class="pf-v6-c-label__text" id="monitor-state-text"></span></span></span>
+      </div>
+      <div class="pf-v6-c-card__body">
+        <form class="ups-range" id="range-form" novalidate="novalidate">
+          <label class="ups-field">
+            <span translate="yes">From</span>
+            <span class="pf-v6-c-form-control"><input type="datetime-local" id="range-from" step="1" required="required" /></span>
+          </label>
+          <label class="ups-field">
+            <span translate="yes">To</span>
+            <span class="pf-v6-c-form-control"><input type="datetime-local" id="range-to" step="1" /></span>
+          </label>
+          <label class="ups-check">
+            <input type="checkbox" id="range-live" checked="checked" />
+            <span translate="yes">Live (to now)</span>
+          </label>
+          <button type="submit" class="pf-v6-c-button pf-m-primary" id="range-plot">
+            <span class="pf-v6-c-button__text" translate="yes">Plot</span>
+          </button>
+          <button type="button" class="pf-v6-c-button pf-m-secondary" id="range-today">
+            <span class="pf-v6-c-button__text" translate="yes">Today</span>
+          </button>
+        </form>
+
+        <div class="pf-v6-c-alert pf-m-danger pf-m-inline ups-hidden" id="linev-error" role="alert">
+          <p class="pf-v6-c-alert__title" id="linev-error-text"></p>
+        </div>
+
+        <div class="ups-chart" id="chart-box">
+          <canvas id="chart" role="img" aria-label="Line voltage chart"></canvas>
+          <div class="ups-tooltip ups-hidden" id="chart-tip" aria-hidden="true"></div>
+        </div>
+        <p class="ups-legend">
+          <span class="ups-key ups-key-line"></span><span translate="yes">Line voltage</span>
+          <span class="ups-key ups-key-limit"></span><span id="legend-limits"></span>
+          <span class="ups-key ups-key-nominal"></span><span translate="yes">230 V nominal</span>
+        </p>
+
+        <dl class="pf-v6-c-description-list pf-m-horizontal pf-m-3-col-on-lg" id="linev-stats"></dl>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

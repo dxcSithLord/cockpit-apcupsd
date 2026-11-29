@@ -1,0 +1,11 @@
+# /etc/systemd/system/apcupsd-linev-rotate.service
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Rotates only the LINEV log, at midnight (see the .timer). Uses the default
+# logrotate state file, so the normal daily logrotate run then skips it.
+[Unit]
+Description=Rotate apcupsd LINEV log at midnight
+Documentation=https://github.com/dxcSithLord/cockpit-apcupsd/blob/main/ARCHITECTURE.md
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate /etc/logrotate.d/apcupsd-linev

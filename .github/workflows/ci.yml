@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Runs the same static checks as Cockpit's Starter Kit (test/common/static-code:
+# eslint, stylelint, ruff, JSON/CSP/SPDX checks), plus this project's unit and
+# monitor tests, ShellCheck, and a build that vendors PatternFly.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck appstream-util
+          pipx install ruff
+          # static-code only runs eslint/stylelint when /usr/bin/node exists
+          [ -x /usr/bin/node ] || sudo ln -s "$(command -v node)" /usr/bin/node
+          node --version
+
+      - name: Cockpit static-code (eslint, stylelint, ruff, JSON, CSP, SPDX)
+        run: make codecheck
+
+      - name: Fail if eslint or stylelint were skipped
+        run: |
+          test/common/static-code --tap | tee static-code.tap
+          ! grep -E 'test-(eslint|stylelint) # SKIP' static-code.tap
+
+      - name: Unit tests
+        run: make unit-check
+
+      - name: Monitor tests
+        run: make linev-check
+
+      - name: ShellCheck
+        run: make shellcheck
+
+      - name: Validate AppStream metadata
+        run: appstream-util validate-relax --nonet org.cockpit_project.apcupsd.metainfo.xml
+
+      - name: Build dist/ (vendors PatternFly)
+        run: |
+          make
+          cat dist/vendor/patternfly/VERSION
+          cat dist/vendor/patternfly/SHA256SUMS
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

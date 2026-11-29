@@ -1,0 +1,11 @@
+#! /bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+
+# Entry point for Cockpit-style CI (as in the Starter Kit); called with $TEST_OS.
+TEST_SCENARIO="${TEST_SCENARIO:-}"
+[ "${TEST_SCENARIO}" = "${TEST_SCENARIO##firefox}" ] || export TEST_BROWSER=firefox
+export RUN_TESTS_OPTIONS=--track-naughties
+
+make codecheck
+make check

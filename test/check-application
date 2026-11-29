@@ -1,0 +1,72 @@
+#!/usr/bin/python3 -cimport os, sys; os.execv(os.path.dirname(sys.argv[1]) + "/common/pywrap", sys.argv)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Browser integration tests, run on a Cockpit test VM (make check).
+# See https://github.com/cockpit-project/cockpit/blob/main/test/common/testlib.py
+# The test VM has no UPS and no apcupsd, so the status tab must show a clean
+# error, and the chart is fed a log file written by the test.
+
+import testlib
+
+# A rotated (dated) file, so the test does not depend on today's date
+LOG = "/var/log/apcupsd.linev-20261128"
+LINES = "".join(f"{ts} +0000\t{v}\t27.2\t100.0\t8.0\t{tag}\n" for ts, v, tag in [
+    ("2026-11-28 00:00:00", "230.0", "START"),
+    ("2026-11-28 01:00:00", "215.0", "LOW"),
+    ("2026-11-28 01:00:05", "219.0", "NORMAL"),
+    ("2026-11-28 02:00:00", "254.0", "HIGH"),
+    ("2026-11-28 02:00:10", "232.0", "NORMAL"),
+    ("2026-11-28 03:00:00", "232.0", "STOP"),
+])
+
+
+@testlib.nondestructive
+class TestApplication(testlib.MachineCase):
+
+    def goto_linev(self):
+        b = self.browser
+        b.click("#tab-linev")
+        b.wait_visible("#panel-linev")
+        b.set_checked("#range-live", val=False)
+        # wide enough for any browser time zone; the data is in UTC
+        b.eval_js("document.getElementById('range-from').value = '2026-11-27T00:00:00'")
+        b.eval_js("document.getElementById('range-to').value = '2026-11-29T00:00:00'")
+        b.click("#range-plot")
+
+    def testStatusWithoutUps(self):
+        b = self.browser
+        self.login_and_go("/apcupsd")
+        b.wait_visible("#tab-status")
+        # no apcupsd on the test VM: a clear error, not a broken page
+        b.wait_visible("#status-error")
+        b.wait_in_text("#status-error-text", "Cannot read UPS status")
+
+    def testChartNeedsReadGroup(self):
+        b = self.browser
+        self.write_file(LOG, LINES, owner="root:root", perm="0640")
+        self.login_and_go("/apcupsd")
+        self.goto_linev()
+        b.wait_in_text("#linev-error-text", "apclog")
+
+    def testChart(self):
+        m = self.machine
+        b = self.browser
+        m.execute("getent group apclog || groupadd --system apclog")
+        m.execute("usermod -aG apclog admin")
+        self.addCleanup(m.execute, "gpasswd -d admin apclog || true")
+        self.write_file(LOG, LINES, owner="root:apclog", perm="0640")
+
+        self.login_and_go("/apcupsd")
+        self.goto_linev()
+        b.wait_not_visible("#linev-error")
+        b.wait_in_text("#linev-stats", "215.0 V")
+        b.wait_in_text("#linev-stats", "254.0 V")
+        b.wait_in_text("#linev-stats", "2 times")
+        b.wait_in_text("#legend-limits", "216.2")
+        b.wait_in_text("#legend-limits", "253.0")
+        # theme follows the shell
+        b.wait_visible("canvas#chart")
+
+
+if __name__ == '__main__':
+    testlib.test_main()
