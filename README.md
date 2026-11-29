@@ -6,7 +6,8 @@ A [Cockpit](https://cockpit-project.org/) add-on for APC UPSes managed by
 - **Status:** live UPS status (model, line voltage, load, charge, runtime, transfer
   points), refreshed every 5 seconds.
 - **Line voltage:** a chart of the mains voltage over any date and time range, with
-  the UK statutory limits (216.2–253.0 V, i.e. 230 V −6 % / +10 %) drawn on it,
+  configurable limits drawn on it (by default the UK statutory range for 230 V:
+  216.2–253.0 V, −6 % / +10 %; see [Limits for your region](#limits-for-your-region)),
   excursions highlighted, and a live mode that updates every second.
 - **apcupsd-linev:** a small hardened service that records the voltage **only when
   it changes**, so a day of 1-second monitoring stays small and plots as flat steps.
@@ -29,9 +30,8 @@ On a machine with `make`, `git` and `npm` (to fetch PatternFly):
 ```bash
 git clone https://github.com/dxcSithLord/cockpit-apcupsd
 cd cockpit-apcupsd
-make                       # builds dist/ (copies PatternFly CSS)
-sudo make install PREFIX=/usr   # sets modes explicitly and restores SELinux labels
-sudo systemd-sysusers /usr/lib/sysusers.d/apcupsd-linev.conf
+make                            # builds dist/ (copies PatternFly CSS)
+sudo make install PREFIX=/usr   # modes, SELinux labels, accounts, upgrades (see below)
 sudo systemctl daemon-reload
 sudo systemctl enable --now apcupsd-linev.service apcupsd-linev-rotate.timer
 ```
@@ -49,23 +49,30 @@ sudo usermod -aG apclog USERNAME     # then log out of Cockpit and back in
 
 No administrative access in Cockpit is needed.
 
-### Replacing the earlier hand-made "APC UPS" page
+### Upgrades and existing installs
 
-This package installs to `/usr/share/cockpit/apcupsd`, the same place as the page in
-the setup guide, and replaces it. Remove the old files first:
+Installing over an existing setup needs no manual steps. Both `make install` and
+the RPM run `/usr/libexec/apcupsd-linev-migrate`, which:
+
+- moves any `apcupsd-linev` files found in the locations used by manual installs
+  (`/etc/systemd/system/`, `/etc/tmpfiles.d/`, `/usr/local/sbin/`) into
+  `/var/lib/apcupsd-linev/legacy-backup-<date>/`. Unit files in
+  `/etc/systemd/system/` would otherwise override the packaged ones;
+- stops those services first and re-enables the packaged ones if they were enabled;
+- replaces a logrotate rule that created the log without the `apclog` group;
+- keeps your `/etc/sysconfig/apcupsd-linev` values, making the file readable (0644);
+- sets existing logs to group `apclog`.
+
+It only touches files that contain this project's name, and does nothing on a
+clean system. To see what it would do first:
 
 ```bash
-sudo rm -r /usr/share/cockpit/apcupsd
+sudo ./linev/apcupsd-linev-migrate --check          # from the source tree
+sudo /usr/libexec/apcupsd-linev-migrate --check     # once installed
 ```
 
-If you ran the earlier version of the monitor, move it to the packaged layout:
-
-```bash
-sudo systemctl disable --now apcupsd-linev.service apcupsd-linev-rotate.timer
-sudo rm /usr/local/sbin/apcupsd-linev-monitor /etc/tmpfiles.d/apcupsd-linev.conf \
-        /etc/systemd/system/apcupsd-linev*.{service,timer}
-sudo chgrp apclog /var/log/apcupsd.linev*     # after installing (creates apclog)
-```
+`make install` also replaces `/usr/share/cockpit/apcupsd/` completely, so no files
+from an older version of the page remain.
 
 ## Troubleshooting: "NOT FOUND" on the APC UPS page
 
@@ -93,10 +100,26 @@ correctly. See [ARCHITECTURE.md](ARCHITECTURE.md#selinux-and-file-permissions).
 |---|---|---|
 | `INTERVAL` | `1` | Seconds between readings |
 | `HYSTERESIS` | `0` | Volts a reading must move (more than) to log a change inside the band; readings outside the limits are always logged |
-| `LINEV_MIN` / `LINEV_MAX` | `216.2` / `253.0` | Limits, also drawn on the chart |
+| `LINEV_MIN` / `LINEV_MAX` | `216.2` / `253.0` | Limits (UK default), also drawn on the chart |
+| `LINEV_NOMINAL` | `230` | Nominal voltage, drawn as a dotted line on the chart |
 | `NIS_HOST` | `127.0.0.1:3551` | apcupsd NIS address |
 
 Restart after changes: `sudo systemctl restart apcupsd-linev`.
+
+### Limits for your region
+
+The defaults are the **UK** statutory range. They are not universal: set the limits
+that apply to your supply. The chart labels them "UK statutory default" or
+"configured" so it is clear which are in use.
+
+| Supply | `LINEV_MIN` | `LINEV_MAX` | `LINEV_NOMINAL` | Source |
+|---|---|---|---|---|
+| UK, 230 V −6 % / +10 % (default) | 216.2 | 253.0 | 230 | [ESQCR 2002, regulation 27](https://www.legislation.gov.uk/uksi/2002/2665/regulation/27/made) |
+| 230 V ±10 % (EN 50160 style) | 207.0 | 253.0 | 230 | EN 50160 (check your national rules) |
+| North America, 120 V, ANSI C84.1 Range A | 114.0 | 126.0 | 120 | [ANSI C84.1 Range A, as quoted by USDA RUS Bulletin 1724D-113](https://rd.usda.gov/sites/default/files/UEP_Bulletin_1724D-113.pdf) |
+
+Check your network operator's published limits; these are examples, not advice for
+any particular installation.
 
 ## Development
 

@@ -19,21 +19,21 @@ Provides:       bundled(npm(@patternfly/patternfly)) = 6.1.0
 
 %description
 A Cockpit page showing live status of an APC UPS managed by apcupsd, and a
-chart of the mains line voltage over any date and time range, with the UK
-statutory supply limits (216.2-253.0 V) marked.
+chart of the mains line voltage over any date and time range, with configurable
+supply limits marked (by default the UK statutory range, 216.2-253.0 V).
 
 %package -n apcupsd-linev
 Summary:        Log UPS line voltage from apcupsd only when it changes
 License:        GPL-3.0-or-later
 Requires:       apcupsd
 Requires:       logrotate
-Requires(pre):  shadow-utils
+Requires(pre):  systemd
 
 %description -n apcupsd-linev
 A small hardened systemd service that polls apcupsd every second and writes
 the line voltage to /var/log/apcupsd.linev only when it changes, plus
 start/end-of-day records, so a step plot is flat between changes. Readings
-outside the statutory band are always logged. Logs rotate daily at midnight.
+outside the configured limits are always logged. Logs rotate daily at midnight.
 
 %prep
 %autosetup -n %{name}
@@ -45,14 +45,18 @@ outside the statutory band are always logged. Logs rotate daily at midnight.
 %make_install PREFIX=%{_prefix} SYSCONFDIR=%{_sysconfdir} UNITDIR=%{_unitdir}
 
 %pre -n apcupsd-linev
-getent group apclog >/dev/null || groupadd -r apclog
-getent group apcmon >/dev/null || groupadd -r apcmon
-getent passwd apcmon >/dev/null || \
-    useradd -r -g apcmon -d / -s /usr/sbin/nologin -c "apcupsd line-voltage monitor" apcmon
-exit 0
+# The accounts are defined once, in linev/apcupsd-linev.sysusers; the Makefile
+# inlines that file below when it generates this spec. --replace tells
+# systemd-sysusers this is the file %%files installs to %%{_sysusersdir}.
+systemd-sysusers --replace=%{_sysusersdir}/apcupsd-linev.conf - <<'SYSUSERS_EOF' || :
+@SYSUSERS@
+SYSUSERS_EOF
 
 %post -n apcupsd-linev
 %tmpfiles_create %{_tmpfilesdir}/apcupsd-linev.conf
+# Move away files from an earlier manual install (backed up under
+# /var/lib/apcupsd-linev/); does nothing on a clean system.
+%{_libexecdir}/apcupsd-linev-migrate || :
 %systemd_post apcupsd-linev.service apcupsd-linev-rotate.timer
 
 %preun -n apcupsd-linev
@@ -71,6 +75,7 @@ exit 0
 %doc docs/setup-guide.md
 %license LICENSE
 %{_libexecdir}/apcupsd-linev-monitor
+%{_libexecdir}/apcupsd-linev-migrate
 %{_unitdir}/apcupsd-linev.service
 %{_unitdir}/apcupsd-linev-rotate.service
 %{_unitdir}/apcupsd-linev-rotate.timer

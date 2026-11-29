@@ -147,13 +147,6 @@ apcupsd 3.14.14.
 NIS and `apcaccess` replace it. This project does not use it. You can keep it for
 other tools or turn it off with `STATTIME 0`.
 
-Earlier versions of this guide added a weekly `copytruncate` logrotate rule for
-`apcupsd.status`. That rule is not needed. Remove it if you added it:
-
-```bash
-sudo rm -f /etc/logrotate.d/apcupsd-status
-```
-
 ## 5. Customise power-event alerts [apcupsd]
 
 The event names and script locations below come from
@@ -193,8 +186,7 @@ sudo chmod 755 /etc/apcupsd/onbattery /etc/apcupsd/offbattery
 
 Install this add-on as described in the [README](../README.md). It provides:
 
-- the **APC UPS** page in Cockpit (replacing the hand-made page from earlier
-  versions of this guide), and
+- the **APC UPS** page in Cockpit, and
 - the **apcupsd-linev** service, which logs the line voltage once a second but only
   when it changes, to `/var/log/apcupsd.linev`.
 
@@ -208,13 +200,6 @@ sudo usermod -aG apclog USERNAME   # log out of Cockpit and back in
 
 How Cockpit finds add-ons (directories, `manifest.json`, `cockpit-bridge
 --packages`) is described in the Cockpit guide, [Cockpit Packages][cockpit-pkgs].
-
-### Changes from the earlier hand-made page
-
-- No `'unsafe-inline'` in the content security policy: scripts and styles are in
-  separate files, so Cockpit's strict default policy applies.
-- `apcaccess` is called by its full path, `/usr/sbin/apcaccess`.
-- The page title shows the model reported by the UPS instead of a fixed name.
 
 ## Troubleshooting
 

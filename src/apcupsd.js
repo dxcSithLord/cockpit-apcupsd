@@ -11,7 +11,7 @@
  */
 
 import {
-    DAY_MS, Series, envelope, formatDuration, parseLimits, parseStatus,
+    DAY_MS, LiveFeed, Series, envelope, formatDuration, parseLimits, parseStatus,
     pickFiles, rangeStats, timeTicks, valueRange,
 } from "./linev-core.js";
 
@@ -23,7 +23,6 @@ const LOG_FILE = LOG_DIR + "/apcupsd.linev";
 const SYSCONFIG = "/etc/sysconfig/apcupsd-linev";
 const STATUS_INTERVAL_MS = 5000;
 const MAX_RANGE_MS = 31 * DAY_MS;
-const NOMINAL = 230;
 
 const $ = id => document.getElementById(id);
 
@@ -220,7 +219,7 @@ const chart = (() => {
                 ctx.fillText(label, pad.left + plotW + 6, y(v));
             }
         };
-        hline(NOMINAL, colors.subtle, [1, 3], "");
+        hline(limits.nominal, colors.subtle, [1, 3], "");
         hline(limits.max, colors.danger, [6, 4], limits.max.toFixed(1) + " V");
         hline(limits.min, colors.danger, [6, 4], limits.min.toFixed(1) + " V");
 
@@ -266,8 +265,11 @@ const chart = (() => {
             [_("Records"), String(stats.records)],
             [_("Skipped lines"), String(view.series.malformed)],
         ]);
-        $("legend-limits").textContent = cockpit.format(_("Statutory limits $0–$1 V"),
-                                                        limits.min.toFixed(1), limits.max.toFixed(1));
+        const range = limits.min.toFixed(1) + "–" + limits.max.toFixed(1);
+        $("legend-limits").textContent = limits.isDefault
+            ? cockpit.format(_("Limits $0 V (UK statutory default)"), range)
+            : cockpit.format(_("Limits $0 V (configured)"), range);
+        $("legend-nominal").textContent = cockpit.format(_("$0 V nominal"), limits.nominal.toFixed(0));
     }
 
     function hover(ev) {
@@ -312,6 +314,7 @@ const chart = (() => {
 let limits = parseLimits("");
 let series = new Series();
 let live = null; // running tail -F process
+let liveFeed = null; // merges tail output into the series
 let liveTimer = null;
 let loadId = 0;
 
@@ -329,6 +332,7 @@ function startOfToday() {
 }
 
 function stopLive() {
+    liveFeed = null;
     if (live) {
         live.close();
         live = null;
@@ -388,49 +392,52 @@ async function load() {
     }
 
     refreshMonitorState();
-    let currentLines = 0;
+    // In live mode start tail *before* reading the files, holding its output
+    // until the files are loaded, so nothing written in between is missed.
+    const pending = [];
+    if (isLive) {
+        live = cockpit.spawn(["/usr/bin/tail", "-F", "-n", "0", "--", LOG_FILE], { err: "ignore" });
+        live.stream(chunk => (liveFeed ? liveFeed.push(chunk) : pending.push(chunk)));
+        Promise.resolve(live).catch(() => {}); // closed on reload or page exit
+    }
     try {
         const listing = await cockpit.spawn(["/usr/bin/find", LOG_DIR, "-maxdepth", "1", "-name", "apcupsd.linev*",
             "-printf", "%f\\n"], { err: "message" });
         const files = pickFiles(listing.split("\n"), from, to, Date.now());
         const texts = [];
         for (const file of files)
-            texts.push({ file, text: await readLog(file) });
+            texts.push(await readLog(file));
         if (id !== loadId)
             return; // a newer load started
         const next = new Series();
-        for (const { file, text } of texts) {
+        for (const text of texts)
             next.addText(text.endsWith("\n") ? text : text + "\n");
-            if (file.current)
-                currentLines = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-        }
         next.sort();
         series = next;
         if (!files.length)
             showError("linev", _("No line-voltage logs found for this range."));
     } catch (ex) {
-        if (id === loadId)
+        if (id === loadId) {
+            stopLive();
             showError("linev", accessHint(ex));
+        }
         return;
     }
 
+    if (isLive) {
+        // Lines tail delivered that the files already had are dropped;
+        // -F keeps following /var/log/apcupsd.linev across the midnight rotation.
+        liveFeed = new LiveFeed(series);
+        for (const chunk of pending)
+            liveFeed.push(chunk);
+        liveTimer = window.setInterval(() => {
+            if (!document.hidden && activeTab === "tab-linev") {
+                series.sort(); // no-op unless a record arrived out of order
+                render(from, Date.now(), true);
+            }
+        }, 1000);
+    }
     render(from, to, isLive);
-    if (isLive)
-        startLive(from, currentLines);
-}
-
-function startLive(from, currentLines) {
-    // Continue exactly after the lines already read; -F follows the file
-    // across the midnight rotation.
-    let partial = "";
-    live = cockpit.spawn(["/usr/bin/tail", "-F", "-n", "+" + (currentLines + 1), "--", LOG_FILE],
-                         { err: "ignore" });
-    live.stream(chunk => { partial = series.addText(partial + chunk) });
-    Promise.resolve(live).catch(() => {}); // closed on reload or page exit
-    liveTimer = window.setInterval(() => {
-        if (!document.hidden && activeTab === "tab-linev")
-            render(from, Date.now(), true);
-    }, 1000);
 }
 
 function setToday() {
@@ -464,6 +471,6 @@ cockpit.transport.wait(() => {
     setToday();
     Promise.resolve(cockpit.file(SYSCONFIG).read())
             .then(text => { limits = parseLimits(text) })
-            .catch(() => {}) // unreadable: keep the statutory defaults
+            .catch(() => {}) // unreadable: keep the UK defaults
             .finally(load);
 });

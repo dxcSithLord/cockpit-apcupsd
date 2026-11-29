@@ -9,9 +9,15 @@ INTERVAL=1
 # 0 = log every step. Readings outside the limits are ALWAYS logged.
 HYSTERESIS=0
 
-# UK statutory supply band: 230 V -6% / +10% (ESQCR 2002).
+# Limits: readings outside them are always logged (LOW/HIGH) and the chart
+# draws them. The defaults are the UK statutory range for a 230 V supply
+# (ESQCR 2002 regulation 27: +10 % / -6 %). Set them for your region, e.g.
+#   230 V +/-10 % (EN 50160):              LINEV_MIN=207.0 LINEV_MAX=253.0
+#   120 V ANSI C84.1 Range A (N. America): LINEV_MIN=114.0 LINEV_MAX=126.0 LINEV_NOMINAL=120
+# LINEV_NOMINAL is only used by the Cockpit chart (dotted line).
 LINEV_MIN=216.2
 LINEV_MAX=253.0
+LINEV_NOMINAL=230
 
 # apcupsd Network Information Server (NIS) address.
 NIS_HOST=127.0.0.1:3551

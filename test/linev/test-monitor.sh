@@ -66,7 +66,55 @@ wait_count 6
 kill -TERM "$pid"; wait "$pid"
 expect "STATUS COMMLOST" "$(tags "$LOGFILE")" "START COMMLOST START STOP"
 
-# --- 4: invalid settings are rejected -----------------------------------------
+# --- 4: rotation is detected even if SIGHUP never arrives --------------------
+printf '%s\n' 230.0 232.0 234.0 236.0 238.0 > "$work/seq"
+start
+wait_count 2
+mv "$LOGFILE" "$LOGFILE.rotated"; : > "$LOGFILE"   # no kill -HUP
+wait_count 5
+kill -TERM "$pid"; wait "$pid"
+expect "no-HUP: old file ends with END" "$(tail -n1 "$LOGFILE.rotated" | cut -f6)" "END"
+expect "no-HUP: new file starts with START" "$(head -n1 "$LOGFILE" | cut -f6)" "START"
+
+# --- 5: repeated renames at random moments: nothing lands in the wrong file ---
+# Every sample changes, so every sample writes a record and any record written
+# to the old file after its rename would be caught.
+for i in $(seq 1 30); do printf '%s\n' 230.0 232.0; done > "$work/seq"
+start
+renames=()
+for n in 1 2 3 4 5 6; do
+    # 1.2 .. 2.0 s apart: random relative to the 1 s sampling, but never two
+    # renames before the monitor has written anything (logrotate runs daily)
+    sleep "$(( RANDOM % 9 + 12 ))e-1"
+    mv "$LOGFILE" "$LOGFILE.$n"; : > "$LOGFILE"
+    renames+=("$(date +%s)")
+    if (( n % 2 )); then kill -HUP "$pid"; fi               # odd: with SIGHUP
+done
+sleep 2
+kill -TERM "$pid"; wait "$pid"
+epoch() { date -d "$1" +%s; }
+misplaced=0 badend=0 badstart=0
+for n in 1 2 3 4 5 6; do
+    f="$LOGFILE.$n"
+    [[ $(tail -n1 "$f" | cut -f6) == END ]] || badend=$((badend + 1))
+    # Every record except END was written before the rename (second resolution).
+    while IFS=$'\t' read -r ts _ _ _ _ tag; do
+        [[ $tag == END ]] && continue
+        (( $(epoch "$ts") <= ${renames[n-1]} )) || misplaced=$((misplaced + 1))
+    done < "$f"
+done
+for f in "$LOGFILE".{2..6} "$LOGFILE"; do
+    [[ $(head -n1 "$f" | cut -f6) == START ]] || badstart=$((badstart + 1))
+done
+expect "random renames: each old file ends with END" "$badend" "0"
+expect "random renames: each new file starts with START" "$badstart" "0"
+expect "random renames: no record written after its file was renamed" "$misplaced" "0"
+# one record per sample: the first is START, every later one a CHANGE
+expect "random renames: no records lost or duplicated" \
+    "$(cat "$LOGFILE".{1..6} "$LOGFILE" | grep -c $'\tCHANGE$')" \
+    "$(( $(cat "$work/count") - 1 ))"
+
+# --- 6: invalid settings are rejected -----------------------------------------
 for bad in "INTERVAL=0" "INTERVAL=abc" "HYSTERESIS=-1" "LINEV_MIN=260" "NIS_HOST=bad;host" "LOGFILE=../x"; do
     rc=0; env "$bad" timeout 3 "$monitor" >/dev/null 2>&1 || rc=$?
     # die() exits 1; 124 would mean it was accepted and ran until the timeout

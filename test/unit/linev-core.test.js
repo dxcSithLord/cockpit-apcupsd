@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-    DAY_MS, Series, envelope, formatDuration, parseLimits, parseLine, parseStatus,
+    DAY_MS, LiveFeed, Series, envelope, formatDuration, parseLimits, parseLine, parseStatus,
     pickFiles, rangeStats, timeTicks, valueRange,
 } from "../../src/linev-core.js";
 
@@ -130,11 +130,25 @@ test("rangeStats clips to the range", () => {
     assert.equal(st.records, 1);
 });
 
-test("parseLimits reads sysconfig and falls back", () => {
-    assert.deepEqual(parseLimits("INTERVAL=1\nLINEV_MIN=216.2\nLINEV_MAX=253.0\n"), { min: 216.2, max: 253 });
-    assert.deepEqual(parseLimits("LINEV_MIN=300\nLINEV_MAX=200\n"), { min: 216.2, max: 253 });
-    assert.deepEqual(parseLimits("LINEV_MIN=$(rm -rf /)\n"), { min: 216.2, max: 253 });
-    assert.deepEqual(parseLimits(null), { min: 216.2, max: 253 });
+test("parseLimits reads sysconfig and falls back to the UK default", () => {
+    const uk = { min: 216.2, max: 253, nominal: 230, isDefault: true };
+    assert.deepEqual(parseLimits("INTERVAL=1\nLINEV_MIN=216.2\nLINEV_MAX=253.0\n"), uk);
+    assert.deepEqual(parseLimits("LINEV_MIN=300\nLINEV_MAX=200\n"), uk);
+    assert.deepEqual(parseLimits("LINEV_MIN=$(rm -rf /)\n"), uk);
+    assert.deepEqual(parseLimits(null), uk);
+});
+
+test("parseLimits handles other regions", () => {
+    // EN 50160 style 230 V +/-10 %
+    assert.deepEqual(parseLimits("LINEV_MIN=207.0\nLINEV_MAX=253.0\n"),
+                     { min: 207, max: 253, nominal: 230, isDefault: false });
+    // ANSI C84.1 Range A, 120 V base
+    assert.deepEqual(parseLimits("LINEV_MIN=114.0\nLINEV_MAX=126.0\nLINEV_NOMINAL=120\n"),
+                     { min: 114, max: 126, nominal: 120, isDefault: false });
+    // nominal missing and 230 outside the range: use the midpoint
+    assert.equal(parseLimits("LINEV_MIN=114\nLINEV_MAX=126\n").nominal, 120);
+    // nominal outside the range is ignored
+    assert.equal(parseLimits("LINEV_MIN=207\nLINEV_MAX=253\nLINEV_NOMINAL=300\n").nominal, 230);
 });
 
 test("pickFiles selects by day and validates names", () => {
@@ -185,4 +199,61 @@ test("parseStatus reads apcaccess output", () => {
     assert.equal(f.get("MODEL"), "Back-UPS XS 1000M");
     assert.equal(f.get("LINEV"), "230.0 Volts");
     assert.equal(f.get("STATUS"), "ONLINE");
+});
+
+test("LiveFeed joins lines split across chunks", () => {
+    const s = new Series();
+    const feed = new LiveFeed(s);
+    const text = line(0, "230.0", "START") + "\n" + line(5, "232.0", "CHANGE") + "\n";
+    // split at every possible point, including inside the tab-separated fields
+    for (let cut = 1; cut < text.length; cut++) {
+        const s2 = new Series();
+        const f2 = new LiveFeed(s2);
+        f2.push(text.slice(0, cut));
+        f2.push(text.slice(cut));
+        assert.deepEqual(s2.v, [230, 232], "cut at " + cut);
+        assert.equal(s2.malformed, 0);
+    }
+    feed.push(text.slice(0, 7));
+    assert.equal(s.length, 0);
+    assert.equal(feed.partial.length, 7);
+});
+
+test("LiveFeed skips lines already loaded from the files", () => {
+    const s = seriesOf([line(0, "230.0", "START"), line(10, "232.0", "CHANGE")]);
+    const feed = new LiveFeed(s);
+    // tail was started before the files were read, so it repeats the last lines
+    feed.push([line(0, "230.0", "START"), line(10, "232.0", "CHANGE"), line(20, "234.0", "CHANGE")].join("\n") + "\n");
+    assert.deepEqual(s.v, [230, 232, 234]);
+    assert.equal(feed.added, 1);
+    assert.equal(feed.skipped, 2);
+});
+
+test("LiveFeed keeps END and START that share a timestamp at rotation", () => {
+    const s = seriesOf([line(0, "230.0", "START"), line(86400, "230.0", "END")]);
+    const feed = new LiveFeed(s);
+    feed.push(line(86400, "230.0", "START") + "\n" + line(86401, "232.0", "CHANGE") + "\n");
+    assert.deepEqual(s.tag, ["START", "END", "START", "CHANGE"]);
+    // a repeat of the same START is still dropped
+    feed.push(line(86400, "230.0", "START") + "\n");
+    assert.equal(s.length, 4);
+});
+
+test("LiveFeed counts malformed lines and stays in time order", () => {
+    const s = seriesOf([line(0, "230.0", "START")]);
+    const feed = new LiveFeed(s);
+    feed.push("garbage\n" + line(5, "232.0", "CHANGE") + "\n");
+    assert.equal(s.malformed, 1);
+    assert.equal(s.ordered, true);
+    assert.deepEqual(s.v, [230, 232]);
+});
+
+test("Series marks out-of-order records and sort() fixes them", () => {
+    const s = seriesOf([line(10, "232.0", "CHANGE")]);
+    assert.equal(s.ordered, true);
+    s.add(parseLine(line(5, "230.0", "START")));
+    assert.equal(s.ordered, false);
+    s.sort();
+    assert.equal(s.ordered, true);
+    assert.deepEqual(s.v, [230, 232]);
 });

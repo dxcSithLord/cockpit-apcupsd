@@ -5,7 +5,8 @@ cockpit-apcupsd has two parts:
 1. **apcupsd-linev**: a small hardened systemd service that logs the UPS line input
    voltage only when it changes, with start and end records for each day.
 2. **The Cockpit page** ("APC UPS"): live UPS status, and a chart of the logged
-   voltage over any date/time range, with the statutory limits drawn on it.
+   voltage over any date/time range, with configurable limits drawn on it (the UK
+   statutory range by default; see the README for other regions).
 
 Neither part changes apcupsd or its own files. Both talk to apcupsd only through
 its local Network Information Server (NIS) on 127.0.0.1:3551.
@@ -62,12 +63,13 @@ the source documentation: [docs/setup-guide.md](docs/setup-guide.md).
 | `/usr/share/cockpit/apcupsd/` | page | `index.html`, `apcupsd.js` (UI), `linev-core.js` (pure log logic), `theme.js`, `apcupsd.css`, `vendor/patternfly/` |
 | `/usr/share/metainfo/org.cockpit_project.apcupsd.metainfo.xml` | page | AppStream metadata, so software centres list the add-on |
 | `/usr/libexec/apcupsd-linev-monitor` | monitor | Bash monitor: polls apcupsd, decides what to log |
+| `/usr/libexec/apcupsd-linev-migrate` | monitor | Upgrade helper: backs up files from earlier manual installs (see below) |
 | `/usr/lib/systemd/system/apcupsd-linev.service` | monitor | Runs the monitor as `apcmon` with systemd sandboxing |
 | `/usr/lib/systemd/system/apcupsd-linev-rotate.{service,timer}` | monitor | Rotates the log at exactly 00:00:00 |
-| `/usr/lib/sysusers.d/apcupsd-linev.conf` | monitor | Declares user `apcmon` and read-only group `apclog` |
+| `/usr/lib/sysusers.d/apcupsd-linev.conf` | monitor | Declares user `apcmon` and read-only group `apclog`: the only definition of the accounts (the RPM `%pre` feeds this file to `systemd-sysusers`) |
 | `/usr/lib/tmpfiles.d/apcupsd-linev.conf` | monitor | Creates `/var/log/apcupsd.linev` (0640 apcmon:apclog) if missing |
 | `/etc/logrotate.d/apcupsd-linev` | monitor | Daily, 31 days, dated names, gzip, SIGHUP to the monitor |
-| `/etc/sysconfig/apcupsd-linev` | both | `INTERVAL`, `HYSTERESIS`, `LINEV_MIN`, `LINEV_MAX`, `NIS_HOST`, `LOGFILE`; mode 0644 so the page can read the limits |
+| `/etc/sysconfig/apcupsd-linev` | both | `INTERVAL`, `HYSTERESIS`, `LINEV_MIN`, `LINEV_MAX`, `LINEV_NOMINAL`, `NIS_HOST`, `LOGFILE`; mode 0644 so the page can read the limits |
 
 ## Log format
 
@@ -132,14 +134,27 @@ sequenceDiagram
     T->>L: logrotate /etc/logrotate.d/apcupsd-linev
     L->>F: rename to apcupsd.linev-YYYYMMDD (the day it covers)
     L->>F: create new file 0640 apcmon:apclog
-    L->>M: systemctl reload (SIGHUP)
-    M->>M: write END through the old fd (lands in the rotated file)
-    M->>F: reopen, write START with the same timestamp
+    L->>M: systemctl reload (SIGHUP): wakes the monitor
+    M->>M: next sample read, then check: fd 3 is no longer the file at the path
+    M->>M: write END through fd 3 (lands in the rotated file)
+    M->>F: reopen, write START with the same timestamp, then the sample
     Note over L: delaycompress: gzip happens the next day
 ```
 
+- **Rotation is detected by the monitor itself.** After every sample, before
+  writing anything, it compares its open file with the file now at
+  `/var/log/apcupsd.linev` (`[[ /proc/self/fd/3 -ef $LOGFILE ]]`, i.e. same device
+  and inode). If they differ, it rotates at once. SIGHUP only wakes it early, so a
+  missed or late SIGHUP does no harm.
+- **No sample lands in the wrong file.** Previously the monitor rotated only on
+  SIGHUP, so a sample taken between logrotate's rename and the signal (up to about a
+  second) went into the rotated file. Now the window is the few microseconds between
+  the check and the write. Even then nothing is lost: the page reads both files and
+  sorts by time.
 - The monitor keeps the file open, so END always lands in the rotated file. This is
   why `copytruncate` is not used: it can lose lines written between copy and truncate.
+- If the log is moved and not recreated within 5 seconds (logrotate misconfigured),
+  the monitor logs a warning to the journal and keeps writing to the old file.
 - The dedicated timer shares logrotate's default state file, so the normal daily
   logrotate run (up to an hour after midnight) sees the file is already rotated.
 
@@ -168,6 +183,9 @@ sequenceDiagram
     participant P as apcupsd.js
     participant B as cockpit-bridge (as the user)
     participant D as /var/log
+    opt Live (range ends now)
+        P->>B: spawn tail -F -n 0 -- /var/log/apcupsd.linev (output held)
+    end
     P->>B: spawn find /var/log -maxdepth 1 -name apcupsd.linev*
     B-->>P: file names
     P->>P: pickFiles(): validate names, choose days in range
@@ -176,15 +194,26 @@ sequenceDiagram
         B-->>P: text
     end
     P->>P: parse, sort, draw step chart + stats
-    opt Live (range ends now)
-        P->>B: spawn tail -F -n +N -- /var/log/apcupsd.linev
-        B-->>P: new lines as they are written
-        P->>P: append, redraw once a second
+    opt Live
+        P->>P: LiveFeed: merge held and new tail output, drop lines already loaded
+        P->>P: redraw once a second
     end
 ```
 
-- `tail -n +N` continues exactly after the N lines already read, so nothing is
-  missed or duplicated; `-F` keeps following across the midnight rotation.
+- **Live mode starts `tail` before reading the files**, so nothing written while
+  the files are read is missed. `LiveFeed` (in `linev-core.js`) then:
+  - joins lines split across chunks (a chunk can end mid-line);
+  - drops lines the file read already delivered: a line older than the newest
+    loaded record, or one with the same timestamp, tag and value;
+  - keeps END and START that share a timestamp at rotation, since they differ by
+    tag;
+  - marks the series unordered if anything arrives out of time order, and the page
+    sorts it before the next redraw.
+- `-F` follows `/var/log/apcupsd.linev` across the midnight rotation. tail may
+  switch to the new file before the monitor writes END into the old one, so live
+  mode can miss END lines. That has no effect on the chart, because each END repeats
+  the value and timestamp of the START that follows it. The files on disk are
+  complete, so reloading the page shows them.
 - The chart is drawn on a `<canvas>`. Each pixel column holds the min, max, first and
   last value of the step data that falls in it, so a one-second excursion still
   shows on a 31-day chart. Parts of the line beyond the limits are redrawn in the
@@ -198,6 +227,25 @@ sequenceDiagram
 Runs `/usr/sbin/apcaccess status` every 5 seconds while the tab is visible, shows key
 fields (model, status, line voltage, load, charge, runtime, transfer points and
 reason) and the full output in a collapsible block.
+
+## Upgrades
+
+`apcupsd-linev-migrate` runs from `make install` and the RPM `%post` scriptlet. It
+looks for `apcupsd-linev` files in the places a manual install used, and acts only
+on files that contain this project's name:
+
+| Found | Action |
+|---|---|
+| `/etc/systemd/system/apcupsd-linev*.{service,timer}` | Stop and disable, back up; re-enable the packaged units if they were enabled. These would otherwise **override** the packaged units in `/usr/lib/systemd/system/`. |
+| `/etc/tmpfiles.d/apcupsd-linev.conf`, `/usr/local/sbin/apcupsd-linev-monitor`, `/usr/local/share/doc/apcupsd-linev/` | Back up |
+| `/etc/logrotate.d/apcupsd-linev` creating the log as `apcmon:apcmon` | Back up, use the packaged rule (also handles rpm's `.rpmnew` / `.rpmorig`) |
+| `/etc/sysconfig/apcupsd-linev` not 0644 | Keep the values, set 0644 so the page can read the limits |
+| Logs not in group `apclog` | `chgrp apclog`, mode 0640 |
+
+Backups go to `/var/lib/apcupsd-linev/legacy-backup-<date>/`, keeping the original
+paths. `--check` reports without changing anything. `make install` also replaces
+`/usr/share/cockpit/apcupsd/` completely, so no files from an older page remain, and
+keeps an existing `/etc/sysconfig/apcupsd-linev`.
 
 ## SELinux and file permissions
 
@@ -258,7 +306,9 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 |---|---|---|
 | Cockpit static checks | `make codecheck` | Cockpit's `test/common/static-code` (as in the Starter Kit): eslint, stylelint, ruff, JSON, unsafe CSP, SPDX headers, translatable strings; plus the manifest CSP check |
 | Unit tests | `make unit-check` | `linev-core.js`: parsing, gaps, envelope, stats, file choice, ticks (Node's built-in test runner) |
-| Monitor tests | `make linev-check` | Monitor against a mock UPS: tags, limits, comms loss, rotation, hysteresis, bad settings |
+| Monitor tests | `make linev-check` | Monitor against a mock UPS: tags, limits, comms loss, rotation with and without SIGHUP, repeated renames at random moments (no record in the wrong file, none lost), hysteresis, bad settings |
+| Live mode end-to-end | `make linev-check` | Real monitor, real `tail -F`, several rotations, output fed through `LiveFeed` in random-sized pieces: the live series must equal the files, END lines excepted |
+| Migration | `make linev-check` | `apcupsd-linev-migrate` against a scratch root with leftover files: `--check` changes nothing, files are backed up, a second run is a no-op, unrelated files are untouched |
 | ShellCheck | `make shellcheck` | Monitor and test scripts |
 | Install modes | `make install-check` | Install under `umask 077`; every page file 0644, dirs 0755 (prevents "NOT FOUND") |
 | Integration | `make check` | `test/check-application` on a Cockpit test VM (Cockpit testlib), as in the Starter Kit; includes SELinux label and mode checks |

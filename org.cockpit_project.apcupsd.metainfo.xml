@@ -9,7 +9,8 @@
   <description>
     <p>
       Shows live UPS status from apcupsd, and plots the mains line voltage
-      over any date and time range with the statutory supply limits marked.
+      over any date and time range with configurable supply limits marked
+      (the UK statutory range by default).
       Voltage is logged only when it changes, by the included
       apcupsd-linev monitor service.
     </p>

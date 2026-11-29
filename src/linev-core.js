@@ -9,7 +9,9 @@
  */
 
 export const TAGS = ["START", "STOP", "END", "CHANGE", "HOLD", "LOW", "HIGH", "NORMAL", "COMMLOST"];
-export const DEFAULT_LIMITS = Object.freeze({ min: 216.2, max: 253.0 });
+// Defaults: the UK statutory range for a 230 V supply (ESQCR 2002, reg. 27:
+// +10 % / -6 %). Other regions set LINEV_MIN/MAX/NOMINAL in the sysconfig file.
+export const DEFAULT_LIMITS = Object.freeze({ min: 216.2, max: 253.0, nominal: 230.0, isDefault: true });
 export const DAY_MS = 86400000;
 
 const NUM = "(NA|\\d{1,4}(?:\\.\\d+)?)";
@@ -56,6 +58,7 @@ export class Series {
         this.after = [];
         this.tag = [];
         this.malformed = 0;
+        this.ordered = true;
     }
 
     get length() { return this.t.length }
@@ -66,6 +69,8 @@ export class Series {
             return;
         }
         const gap = rec.tag === "COMMLOST" || rec.tag === "STOP";
+        if (this.t.length && rec.t < this.t[this.t.length - 1])
+            this.ordered = false;
         this.t.push(rec.t);
         this.v.push(rec.linev);
         this.after.push(gap ? NaN : rec.linev);
@@ -85,15 +90,12 @@ export class Series {
 
     /** Restore time order if files overlapped or the clock stepped back. */
     sort() {
-        const n = this.t.length;
-        let ordered = true;
-        for (let i = 1; i < n && ordered; i++)
-            ordered = this.t[i - 1] <= this.t[i];
-        if (ordered)
+        if (this.ordered)
             return;
-        const idx = Array.from({ length: n }, (_, i) => i).sort((a, b) => this.t[a] - this.t[b] || a - b);
+        const idx = Array.from({ length: this.t.length }, (_, i) => i).sort((a, b) => this.t[a] - this.t[b] || a - b);
         for (const key of ["t", "v", "after", "tag"])
             this[key] = idx.map(i => this[key][i]);
+        this.ordered = true;
     }
 
     /** Index of the last record at or before time, or -1. */
@@ -128,6 +130,63 @@ export class Series {
             const b = Math.min(e, to);
             if (b >= a)
                 fn(a, b, this.after[i], i);
+        }
+    }
+}
+
+/**
+ * Feeds `tail -F` output into a Series that was loaded from the log files.
+ *
+ * The page starts tail *before* reading the files, so nothing written in
+ * between is missed; lines that both tail and the file read delivered are
+ * dropped here. Chunks may end mid-line; the remainder is kept for the next
+ * chunk. Rule: a line older than the newest record is already loaded; a line
+ * with the same timestamp is new unless an identical record (time, tag,
+ * value) is already there.
+ */
+export class LiveFeed {
+    constructor(series) {
+        this.series = series;
+        this.partial = "";
+        this.added = 0;
+        this.skipped = 0;
+        this._resetSeen();
+    }
+
+    _key(t, tag, v) { return t + "|" + tag + "|" + v }
+
+    _resetSeen() {
+        const s = this.series;
+        const n = s.length;
+        this.newest = n ? s.t[n - 1] : -Infinity;
+        this.seen = new Set();
+        for (let i = n - 1; i >= 0 && s.t[i] === this.newest; i--)
+            this.seen.add(this._key(s.t[i], s.tag[i], s.v[i]));
+    }
+
+    push(chunk) {
+        const lines = (this.partial + chunk).split("\n");
+        this.partial = lines.pop();
+        for (const line of lines) {
+            if (line === "")
+                continue;
+            const rec = parseLine(line);
+            if (!rec) {
+                this.series.malformed++;
+                continue;
+            }
+            const key = this._key(rec.t, rec.tag, rec.linev);
+            if (rec.t < this.newest || (rec.t === this.newest && this.seen.has(key))) {
+                this.skipped++;
+                continue;
+            }
+            if (rec.t > this.newest) {
+                this.newest = rec.t;
+                this.seen = new Set();
+            }
+            this.seen.add(key);
+            this.series.add(rec);
+            this.added++;
         }
     }
 }
@@ -203,7 +262,11 @@ export function rangeStats(series, from, to, end, limits = DEFAULT_LIMITS) {
     };
 }
 
-/** Parse LINEV_MIN / LINEV_MAX from /etc/sysconfig/apcupsd-linev text. */
+/**
+ * Parse LINEV_MIN / LINEV_MAX / LINEV_NOMINAL from /etc/sysconfig/apcupsd-linev.
+ * Falls back to the UK defaults unless min < max. If the nominal is missing
+ * or outside the range, 230 V is used when it fits, otherwise the midpoint.
+ */
 export function parseLimits(text) {
     const get = key => {
         const m = new RegExp("^\\s*" + key + "=([0-9]{1,4}(?:\\.[0-9]+)?)\\s*$", "m").exec(text || "");
@@ -211,9 +274,13 @@ export function parseLimits(text) {
     };
     const min = get("LINEV_MIN");
     const max = get("LINEV_MAX");
-    if (Number.isFinite(min) && Number.isFinite(max) && min < max)
-        return { min, max };
-    return { ...DEFAULT_LIMITS };
+    if (!(Number.isFinite(min) && Number.isFinite(max) && min < max))
+        return { ...DEFAULT_LIMITS };
+    let nominal = get("LINEV_NOMINAL");
+    if (!(nominal > min && nominal < max))
+        nominal = min <= DEFAULT_LIMITS.nominal && DEFAULT_LIMITS.nominal <= max ? DEFAULT_LIMITS.nominal : (min + max) / 2;
+    const isDefault = min === DEFAULT_LIMITS.min && max === DEFAULT_LIMITS.max && nominal === DEFAULT_LIMITS.nominal;
+    return { min, max, nominal, isDefault };
 }
 
 function localDayNumber(ms) {
