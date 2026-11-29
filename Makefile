@@ -14,6 +14,7 @@ SPEC := $(RPM_NAME).spec
 APPSTREAMFILE := org.cockpit_project.$(PACKAGE_NAME).metainfo.xml
 
 PF_DIR := node_modules/@patternfly/patternfly
+PF_VERSION = $(shell cat vendor/patternfly/VERSION)
 SRC_FILES := index.html manifest.json apcupsd.js apcupsd.css linev-core.js theme.js
 
 # Cockpit's shared test machinery (static-code, testlib), fetched exactly as the
@@ -198,9 +199,9 @@ check: prepare-check
 #
 
 # The spec's %pre gets the sysusers file inlined, so accounts are defined once.
-$(SPEC): packaging/$(SPEC).in linev/apcupsd-linev.sysusers
+$(SPEC): packaging/$(SPEC).in linev/apcupsd-linev.sysusers vendor/patternfly/VERSION
 	awk -v f=linev/apcupsd-linev.sysusers \
-		'/^@SYSUSERS@$$/ { while ((getline l < f) > 0) print l; next } { gsub(/%\{VERSION\}/, "$(VERSION)") } 1' \
+		'/^@SYSUSERS@$$/ { while ((getline l < f) > 0) print l; next } { gsub(/%\{VERSION\}/, "$(VERSION)"); gsub(/%\{PF_VERSION\}/, "$(PF_VERSION)") } 1' \
 		$< > $@
 
 dist-tar: $(TARFILE)

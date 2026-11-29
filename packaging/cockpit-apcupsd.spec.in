@@ -15,7 +15,7 @@ BuildRequires:  systemd-rpm-macros
 
 Requires:       cockpit-bridge
 Recommends:     apcupsd-linev = %{version}-%{release}
-Provides:       bundled(npm(@patternfly/patternfly)) = 6.1.0
+Provides:       bundled(npm(@patternfly/patternfly)) = %{PF_VERSION}
 
 %description
 A Cockpit page showing live status of an APC UPS managed by apcupsd, and a
