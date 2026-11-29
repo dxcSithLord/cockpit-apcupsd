@@ -79,7 +79,7 @@ expect "no-HUP: new file starts with START" "$(head -n1 "$LOGFILE" | cut -f6)" "
 # --- 5: repeated renames at random moments: nothing lands in the wrong file ---
 # Every sample changes, so every sample writes a record and any record written
 # to the old file after its rename would be caught.
-for i in $(seq 1 30); do printf '%s\n' 230.0 232.0; done > "$work/seq"
+for _ in $(seq 1 30); do printf '%s\n' 230.0 232.0; done > "$work/seq"
 start
 renames=()
 for n in 1 2 3 4 5 6; do

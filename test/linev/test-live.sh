@@ -15,7 +15,7 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
 export MOCK_DIR="$work" APCACCESS="$here/mock-apcaccess" LOGFILE="$work/apcupsd.linev"
 
-for i in $(seq 1 40); do printf '%s\n' 230.0 232.0 230.0 215.0; done > "$work/seq"
+for _ in $(seq 1 40); do printf '%s\n' 230.0 232.0 230.0 215.0; done > "$work/seq"
 : > "$LOGFILE"
 "$monitor" 2>/dev/null & mon=$!; pids+=("$mon")
 sleep 2.5                                     # some records before live starts

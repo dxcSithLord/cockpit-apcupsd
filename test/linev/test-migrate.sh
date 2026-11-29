@@ -43,7 +43,8 @@ expect "--check leaves mode" "$(stat -c %a "$root/etc/sysconfig/apcupsd-linev")"
 
 # --- 2: real run backs everything up -------------------------------------------
 "$migrate" > "$root/out.txt"
-backup=$(ls -d "$root"/var/lib/apcupsd-linev/legacy-backup-* | head -n1)
+backups=("$root"/var/lib/apcupsd-linev/legacy-backup-*)
+backup=${backups[0]}
 moved=0
 for p in /etc/systemd/system/apcupsd-linev.service /etc/systemd/system/apcupsd-linev-rotate.service \
          /etc/systemd/system/apcupsd-linev-rotate.timer /etc/tmpfiles.d/apcupsd-linev.conf \

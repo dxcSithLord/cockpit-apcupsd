@@ -144,7 +144,7 @@ linev-check:
 	test/linev/test-live.sh
 
 shellcheck:
-	shellcheck -x linev/apcupsd-linev-monitor test/linev/*.sh test/linev/mock-apcaccess test/check-manifest-csp test/check-install-modes test/linev/test-live.sh linev/apcupsd-linev-migrate test/linev/test-migrate.sh
+	shellcheck -x linev/apcupsd-linev-monitor test/linev/*.sh test/linev/mock-apcaccess test/check-manifest-csp test/check-install-modes linev/apcupsd-linev-migrate
 
 check-local: unit-check linev-check
 

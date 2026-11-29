@@ -127,9 +127,8 @@ record() {
 log_rotated() { [[ ! /proc/self/fd/3 -ef $LOGFILE ]]; }
 
 rotate() {
-    local i
     # logrotate creates the new file right after the rename; allow a moment.
-    for i in {1..50}; do
+    for _ in {1..50}; do
         [[ -e $LOGFILE ]] && break
         sleep 0.1
     done
