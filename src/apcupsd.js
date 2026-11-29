@@ -172,7 +172,7 @@ const chart = (() => {
             text: css("--ups-text"),
             subtle: css("--ups-subtle"),
         };
-        ctx.font = "12px RedHatText, sans-serif";
+        ctx.font = "12px " + getComputedStyle(document.body).fontFamily;
         ctx.lineWidth = 1;
 
         // value grid

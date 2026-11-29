@@ -11,8 +11,8 @@ A [Cockpit](https://cockpit-project.org/) add-on for APC UPSes managed by
 - **apcupsd-linev:** a small hardened service that records the voltage **only when
   it changes**, so a day of 1-second monitoring stays small and plots as flat steps.
 
-It is plain JavaScript using Cockpit's own `cockpit.js`, fonts and theme setting,
-with PatternFly 6 CSS for the Cockpit look. There is no bundler.
+It is plain JavaScript using Cockpit's own `cockpit.js` and theme setting, with
+PatternFly 6 CSS and fonts for the Cockpit look. There is no bundler.
 
 ## Requirements
 
@@ -97,5 +97,5 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works, and
 ## Licence
 
 GPL-3.0-or-later. `src/theme.js` is adapted from Cockpit and stays
-LGPL-2.1-or-later. The vendored PatternFly CSS is MIT (its licence is copied into
-`dist/vendor/patternfly/`).
+LGPL-2.1-or-later. The vendored PatternFly CSS is MIT, and the fonts it bundles are
+OFL-1.1 (a licence note is written to `dist/vendor/patternfly/`).

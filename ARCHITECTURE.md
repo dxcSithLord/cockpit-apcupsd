@@ -126,11 +126,12 @@ Cockpit's own `../base1/cockpit.js`, `theme.js`, then `apcupsd.js` as an ES modu
 which imports `linev-core.js`. There is no bundler and no build step for the
 JavaScript.
 
-**Reused from the installed Cockpit:** `cockpit.js` (the bridge API), the Red Hat
-fonts under `../../static/fonts`, and the user's theme setting (`shell:style`).
+**Reused from the installed Cockpit:** `cockpit.js` (the bridge API) and the user's
+theme setting (`shell:style`).
 
 **Vendored:** a pinned subset of `@patternfly/patternfly` CSS (base plus the
-components used), copied by `tools/vendor-patternfly.mjs` with SHA-256 sums. Cockpit
+components used) and the fonts it references (Red Hat Text/Display/Mono), copied by
+`tools/vendor-patternfly.mjs` with SHA-256 sums. Cockpit
 deprecated `base1/patternfly.css` in version 221 and removed it in 273, so plugins
 ship their own copy.
 
