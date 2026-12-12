@@ -827,8 +827,8 @@ function methodNotes() {
         cockpit.format(_("UPS: $0, serial number $1."), known("MODEL"), known("SERIALNO")),
         cockpit.format(_("Limits $0 to $1 V; nominal $2 V."), limits.min.toFixed(1), limits.max.toFixed(1), limits.nominal.toFixed(0)),
         cockpit.format(cutBasis, limits.outage.toFixed(0)),
-        _("The monitor reads apcupsd once a second, but on this system the line voltage it reports was measured to change only about every 10 seconds. A dip or surge shorter than that can be missed, and the start, end and duration of one are accurate only to about 10 seconds. Short power failures may appear only in the UPS event file."),
-        _("The UPS may report whole volts. A 216 V reading counts as below a 216.2 V limit although it is within that resolution."),
+        _("The line voltage reported by apcupsd can be refreshed much less often than the monitor reads it: about every 10 seconds was measured on a Back-UPS BE1050G2 connected by USB. A dip or surge shorter than the refresh interval can be missed, and the start, end and duration of one are accurate only to about that interval. Short power failures may appear only in the UPS event file."),
+        _("The UPS may report whole volts, so a reading within 1 V of a limit may really be on either side of it."),
         _("A UPS is not a calibrated power-quality meter."),
         _("Where a time is given as \"between\", the return of power was not observed: it happened at some time in that window."),
     ];

@@ -9,3 +9,27 @@ Documentation=https://github.com/dxcSithLord/cockpit-apcupsd/blob/main/ARCHITECT
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/logrotate /etc/logrotate.d/apcupsd-linev
+
+# --- Hardening ---
+# Root, with only what rotation needs: give the new log to apcmon:apclog
+# (CHOWN), read the old one (DAC_OVERRIDE) and set modes on both (FOWNER).
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+# Writes only the logs and logrotate's state file.
+ProtectSystem=strict
+ReadWritePaths=/var/log /var/lib/logrotate
+ProtectHome=yes
+# The rest as in the distribution's logrotate.service.
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+# The postrotate "systemctl reload" uses a local socket.
+RestrictAddressFamilies=AF_UNIX

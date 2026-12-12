@@ -424,8 +424,10 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Log injection (CWE-117) | Event detail from apcupsd is reduced to printable ASCII before it is logged; the page accepts nothing else. |
 | Content security policy (OWASP A05) | The manifest sets no policy, so Cockpit's strict default applies (no inline script). `test/check-manifest-csp` and Cockpit's static-code fail on `unsafe-*`. |
 | Input validation | Log lines must match a strict pattern; anything else is counted as skipped. Monitor settings and UPS values are regex-validated. |
-| Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). |
-| Supply chain | No runtime npm code, and no npm at build or install time. PatternFly CSS is pinned to one version, committed with SHA-256 sums (checked on every build, and against a fresh regeneration in CI), and shipped with its licence. |
+| Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). The midnight rotation runs as root, limited to `CAP_CHOWN`, `CAP_DAC_OVERRIDE` and `CAP_FOWNER` and able to write only `/var/log` and `/var/lib/logrotate`. |
+| Saved reports (OWASP A01) | **Save on server** creates the file with mode 0600 and never overwrites one. |
+| Report integrity (A09) | The report says so when a UPS event file could not be read, and states which power-cut threshold was used. |
+| Supply chain | No runtime npm code, and no npm at build or install time. PatternFly CSS is pinned to one version, committed with SHA-256 sums (checked on every build, and against a fresh regeneration in CI), and shipped with its licence. Development tools are installed with `npm ci` from the committed `package-lock.json`; GitHub Actions are referenced by commit SHA. |
 | Audit and availability (AU-9) | Logs are 0640, rotated daily, kept 31 days, and only `apcmon` can write them. |
 
 ## Testing
