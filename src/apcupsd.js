@@ -5,14 +5,16 @@
  * Security notes:
  *  - Commands run through cockpit.spawn() with fixed argument arrays and no
  *    shell. The only variable arguments are log file names, which must match
- *    a strict pattern (see pickFiles) and are passed after "--".
+ *    a strict pattern (see pickFiles, pickEventFiles) and are passed after "--".
+ *  - The HTML report is built by buildExportHtml, which escapes every value.
  *  - All text from the system is written with textContent, never innerHTML.
  *  - Runs as the logged-in user: reading the logs needs the "apclog" group.
  */
 
 import {
-    DAY_MS, LiveFeed, Series, envelope, formatDuration, parseLimits, parseStatus,
-    pickFiles, rangeStats, timeTicks, valueRange,
+    DAY_MS, LiveFeed, Series, buildExportHtml, cutDurationText, dragRange, envelope, eventTable,
+    formatDuration, formatStamp, gapMs, outageThreshold, parseEvents, parseLimits, parseStatus,
+    pickEventFiles, pickFiles, rangeStats, timeTicks, valueRange, xToTime,
 } from "./linev-core.js";
 
 const _ = cockpit.gettext;
@@ -23,6 +25,14 @@ const LOG_FILE = LOG_DIR + "/apcupsd.linev";
 const SYSCONFIG = "/etc/sysconfig/apcupsd-linev";
 const STATUS_INTERVAL_MS = 5000;
 const MAX_RANGE_MS = 31 * DAY_MS;
+const MAX_EXPORT_RECORDS = 100000;
+// The report is read on paper or another machine: fixed light colours and size.
+const EXPORT_SIZE = { width: 1600, height: 600, key: 30 };
+const EXPORT_COLORS = {
+    line: "#0066cc", danger: "#c9190b", grid: "#d2d2d2", text: "#151515", subtle: "#4f5255",
+    background: "#ffffff",
+};
+const MARKS = { cut: "\u25a0", low: "\u25bc", high: "\u25b2", event: "\u25c6" };
 
 const $ = id => document.getElementById(id);
 
@@ -121,8 +131,8 @@ function refreshStatus() {
 const chart = (() => {
     const canvas = $("chart");
     const tip = $("chart-tip");
-    const pad = { left: 52, right: 64, top: 10, bottom: 28 };
-    let view = null; // { series, from, to, end, limits }
+    const pad = { left: 52, right: 64, top: 22, bottom: 28 };
+    let view = null; // { series, from, to, end, limits, rows }
     let geom = null;
 
     const rootStyle = () => getComputedStyle(document.documentElement);
@@ -141,38 +151,74 @@ const chart = (() => {
         return step < 60e3 ? hm + ":" + pad2(d.getSeconds()) : hm;
     }
 
-    function draw() {
-        const dpr = window.devicePixelRatio || 1;
-        const w = canvas.clientWidth;
-        const h = canvas.clientHeight;
-        if (!w || !h)
-            return;
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-        const ctx = canvas.getContext("2d");
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
-        if (!view)
-            return;
+    // Power cuts and unmeasured time behind the line; a marker row above it.
+    function drawRows(ctx, rows, x, plotW, plotH, colors) {
+        const span = (a, b) => {
+            const left = Math.max(pad.left, x(a));
+            const right = Math.min(pad.left + plotW, x(b));
+            return right < left ? null : [left, Math.max(2, right - left)];
+        };
+        const shade = (a, b) => {
+            const s = span(a, b);
+            if (!s)
+                return;
+            ctx.save();
+            ctx.globalAlpha = 0.25;
+            ctx.fillStyle = colors.danger;
+            ctx.fillRect(s[0], pad.top, s[1], plotH);
+            ctx.restore();
+        };
+        const hatch = (a, b) => {
+            const s = span(a, b);
+            if (!s)
+                return;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(s[0], pad.top, s[1], plotH);
+            ctx.clip();
+            ctx.strokeStyle = colors.subtle;
+            ctx.globalAlpha = 0.6;
+            ctx.beginPath();
+            for (let p = s[0] - plotH; p < s[0] + s[1]; p += 8) {
+                ctx.moveTo(p, pad.top + plotH);
+                ctx.lineTo(p + plotH, pad.top);
+            }
+            ctx.stroke();
+            ctx.restore();
+        };
+        for (const row of rows) {
+            if (row.class === "unmeasured") {
+                hatch(row.start, row.end);
+            } else if (row.class === "cut") {
+                // shaded while known to be off; hatched while it is not known
+                shade(row.start, row.exact ? row.end : row.lastSeenOff);
+                if (!row.exact && row.end !== null)
+                    hatch(row.lastSeenOff, row.end);
+            }
+        }
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        for (const row of rows) {
+            const at = x(row.start);
+            if (!MARKS[row.class] || at < pad.left || at > pad.left + plotW)
+                continue;
+            ctx.fillStyle = row.class === "event" ? colors.line : colors.danger;
+            ctx.fillText(MARKS[row.class], at, pad.top - 3);
+        }
+    }
 
-        const { series, from, to, end, limits } = view;
+    // Draw the whole chart into a context of w x h CSS pixels.
+    function paintChart(ctx, w, h, data, colors, fontFamily) {
+        const { series, from, to, end, limits, rows } = data;
         const plotW = Math.max(1, Math.floor(w - pad.left - pad.right));
         const plotH = Math.max(1, h - pad.top - pad.bottom);
         const stats = rangeStats(series, from, to, end, limits);
         const yr = valueRange(stats, limits);
         const x = t => pad.left + (t - from) / (to - from) * plotW;
         const y = v => pad.top + (yr.hi - v) / (yr.hi - yr.lo) * plotH;
-        geom = { x, plotW, from, to };
-
-        const colors = {
-            line: css("--ups-line"),
-            danger: css("--ups-danger"),
-            grid: css("--ups-grid"),
-            text: css("--ups-text"),
-            subtle: css("--ups-subtle"),
-        };
-        ctx.font = "12px " + getComputedStyle(document.body).fontFamily;
+        ctx.font = "12px " + fontFamily;
         ctx.lineWidth = 1;
+        drawRows(ctx, rows, x, plotW, plotH, colors);
 
         // value grid
         const vStep = yr.hi - yr.lo > 60 ? 10 : 5;
@@ -239,6 +285,11 @@ const chart = (() => {
                 ctx.fillRect(pad.left + c, top - 1, 1, Math.max(2, bottom - top + 2));
             }
         };
+        // readings below the axis (power cuts) stay inside the plot
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(pad.left, pad.top, plotW, plotH);
+        ctx.clip();
         paint(colors.line);
         // repaint the parts beyond the limits in the danger colour
         for (const [top, bottom] of [[pad.top, y(limits.max)], [y(limits.min), pad.top + plotH]]) {
@@ -249,6 +300,56 @@ const chart = (() => {
             paint(colors.danger);
             ctx.restore();
         }
+        ctx.restore();
+        return { stats, plotW };
+    }
+
+    /** PNG of the current view at a fixed size, with its own key. */
+    function exportPng() {
+        const { width, height, key } = EXPORT_SIZE;
+        const out = document.createElement("canvas");
+        out.width = width;
+        out.height = height + key;
+        const ctx = out.getContext("2d");
+        ctx.fillStyle = EXPORT_COLORS.background;
+        ctx.fillRect(0, 0, out.width, out.height);
+        paintChart(ctx, width, height, view, EXPORT_COLORS, "sans-serif");
+        ctx.fillStyle = EXPORT_COLORS.text;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText([
+            _("Line: voltage (red outside limits)"), _("Dashed: limits"),
+            MARKS.cut + " " + _("Power cut (shaded)"), _("Hatched: not measured"),
+            MARKS.low + " " + _("Below limit"), MARKS.high + " " + _("Above limit"),
+            MARKS.event + " " + _("UPS event"),
+        ].join("     "), pad.left, height + key / 2);
+        return out.toDataURL("image/png");
+    }
+
+    function draw() {
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        if (!w || !h)
+            return;
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        if (!view)
+            return;
+
+        const { from, to, limits } = view;
+        const colors = {
+            line: css("--ups-line"),
+            danger: css("--ups-danger"),
+            grid: css("--ups-grid"),
+            text: css("--ups-text"),
+            subtle: css("--ups-subtle"),
+        };
+        const { stats, plotW } = paintChart(ctx, w, h, view, colors, getComputedStyle(document.body).fontFamily);
+        geom = { left: pad.left, width: plotW, from, to };
 
         canvas.setAttribute("aria-label", cockpit.format(_("Line voltage from $0 to $1"),
                                                          new Date(from).toLocaleString(), new Date(to).toLocaleString()));
@@ -256,12 +357,8 @@ const chart = (() => {
     }
 
     function showStats(stats, limits) {
-        const v = n => (Number.isFinite(n) ? n.toFixed(1) + " V" : "—");
         setDescriptionList($("linev-stats"), [
-            [_("Minimum"), v(stats.min)],
-            [_("Maximum"), v(stats.max)],
-            [_("Outside limits"), cockpit.format(_("$0 times, $1 in total"), stats.excursions, formatDuration(stats.outMs))],
-            [_("Comms lost"), String(stats.commLost)],
+            ...summaryItems(stats, view.rows),
             [_("Records"), String(stats.records)],
             [_("Skipped lines"), String(view.series.malformed)],
         ]);
@@ -277,11 +374,11 @@ const chart = (() => {
             return;
         const rect = canvas.getBoundingClientRect();
         const px = ev.clientX - rect.left;
-        if (px < pad.left || px > pad.left + geom.plotW) {
+        if (xToTime(px, geom) === null) {
             tip.classList.add("ups-hidden");
             return;
         }
-        const t = geom.from + (px - pad.left) / geom.plotW * (geom.to - geom.from);
+        const t = xToTime(px, geom);
         const i = view.series.indexAt(t);
         if (i < 0 || t > view.end) {
             tip.classList.add("ups-hidden");
@@ -306,13 +403,34 @@ const chart = (() => {
     return {
         show(v) { view = v; draw() },
         resize: draw,
+        exportPng,
+        get view() { return view },
+        get geom() { return geom },
     };
 })();
 
+const volts = n => (Number.isFinite(n) ? n.toFixed(1) + " V" : "—");
+
+// The figures shown under the chart and in the report's summary.
+function summaryItems(stats, rows) {
+    const cuts = rows.filter(r => r.class === "cut");
+    return [
+        [_("Minimum"), volts(stats.min)],
+        [_("Maximum"), volts(stats.max)],
+        [_("Outside limits"), cockpit.format(_("$0 times, $1 in total"), stats.excursions, formatDuration(stats.outMs))],
+        [_("Power cuts"), cuts.length ? cuts.map(cutDurationText).join("; ") : "0"],
+        [_("Not measured"), formatDuration(stats.unmeasuredMs)],
+        [_("Comms lost"), String(stats.commLost)],
+    ];
+}
+
 /* ------------------------------------------------------- line voltage */
 
-let limits = parseLimits("");
+let limits = { ...parseLimits(""), gapMs: gapMs("") };
 let series = new Series();
+let events = []; // from apcupsd.events*
+let ups = new Map(); // apcaccess status, for the threshold and the report
+let tableCache = { key: "", rows: [] };
 let live = null; // running tail -F process
 let liveFeed = null; // merges tail output into the series
 let liveTimer = null;
@@ -368,10 +486,33 @@ function refreshMonitorState() {
             .catch(() => { $("monitor-state-text").textContent = _("Monitor: unknown") });
 }
 
+// The table is costly over a month of data: rebuild it when the data changes,
+// and at most every 10 s as live time passes.
+function tableRows(from, to, end) {
+    const key = [series.length, series.events.length, events.length, from, Math.floor(to / 10000)].join();
+    if (key !== tableCache.key)
+        tableCache = { key, rows: eventTable(series, events, from, to, end, limits) };
+    return tableCache.rows;
+}
+
 function render(from, to, isLive) {
     const now = Date.now();
     const end = isLive ? now : Math.min(to, now);
-    chart.show({ series, from, to: isLive ? now : to, end, limits });
+    const until = isLive ? now : to;
+    series.markUnmeasured(limits, end);
+    chart.show({ series, from, to: until, end, limits, rows: tableRows(from, until, end) });
+}
+
+async function readEvents(names) {
+    const lists = [];
+    for (const file of pickEventFiles(names)) {
+        try {
+            lists.push(parseEvents(await readLog(file)));
+        } catch (ex) {
+            console.warn("cannot read " + file.name + ": " + ex.message);
+        }
+    }
+    return lists.flat();
 }
 
 async function load() {
@@ -401,14 +542,22 @@ async function load() {
         Promise.resolve(live).catch(() => {}); // closed on reload or page exit
     }
     try {
-        const listing = await cockpit.spawn(["/usr/bin/find", LOG_DIR, "-maxdepth", "1", "-name", "apcupsd.linev*",
+        const listing = await cockpit.spawn(["/usr/bin/find", LOG_DIR, "-maxdepth", "1", "-name", "apcupsd.*",
             "-printf", "%f\\n"], { err: "message" });
-        const files = pickFiles(listing.split("\n"), from, to, Date.now());
+        const names = listing.split("\n");
+        const files = pickFiles(names, from, to, Date.now());
         const texts = [];
         for (const file of files)
             texts.push(await readLog(file));
+        const nextEvents = await readEvents(names);
+        // without it the threshold falls back to half the nominal voltage
+        const status = await cockpit.spawn([APCACCESS, "status"], { err: "message" }).catch(() => "");
         if (id !== loadId)
             return; // a newer load started
+        events = nextEvents;
+        ups = parseStatus(status);
+        limits.outage = outageThreshold(ups, limits);
+        tableCache = { key: "", rows: [] };
         const next = new Series();
         for (const text of texts)
             next.addText(text.endsWith("\n") ? text : text + "\n");
@@ -431,35 +580,275 @@ async function load() {
         for (const chunk of pending)
             liveFeed.push(chunk);
         liveTimer = window.setInterval(() => {
-            if (!document.hidden && activeTab === "tab-linev") {
+            if (!document.hidden && activeTab === "tab-linev" && !selecting) {
                 series.sort(); // no-op unless a record arrived out of order
                 render(from, Date.now(), true);
             }
         }, 1000);
     }
     render(from, to, isLive);
+    showOutageNotes();
 }
 
 function setToday() {
     $("range-from").value = toLocalInput(startOfToday());
     $("range-to").value = toLocalInput(Date.now());
     $("range-live").checked = true;
-    $("range-to").disabled = true;
 }
 
+/* ------------------------------------------------- choosing on the chart */
+
+let activeField = null; // "range-from" or "range-to": filled by the next click
+let selecting = false;
+let dragStart = null;
+let saved = null; // inputs before changes made on the chart, for Cancel
+
+const canvasX = ev => ev.clientX - $("chart").getBoundingClientRect().left;
+
+function setActiveField(id) {
+    activeField = id;
+    for (const field of ["range-from", "range-to"])
+        $(field).closest(".ups-field").classList.toggle("ups-active", field === id);
+    $("range-hint").textContent = id
+        ? cockpit.format(_("Click the chart to set $0, then press Plot."), id === "range-from" ? _("From") : _("To"))
+        : "";
+}
+
+function rememberInputs() {
+    saved ||= { from: $("range-from").value, to: $("range-to").value, live: $("range-live").checked };
+    $("range-cancel").classList.remove("ups-hidden");
+}
+
+function endSelection() {
+    selecting = false;
+    dragStart = null;
+    saved = null;
+    $("range-select").setAttribute("aria-pressed", "false");
+    $("chart-box").classList.remove("ups-selecting");
+    $("chart-selection").classList.add("ups-hidden");
+    $("range-cancel").classList.add("ups-hidden");
+    setActiveField(null);
+}
+
+function cancelSelection() {
+    if (saved) {
+        $("range-from").value = saved.from;
+        $("range-to").value = saved.to;
+        $("range-live").checked = saved.live;
+    }
+    endSelection();
+}
+
+function showSelection(x0, x1) {
+    const { left, width } = chart.geom;
+    const clip = x => Math.min(Math.max(x, left), left + width);
+    const box = $("chart-selection");
+    box.style.left = Math.min(clip(x0), clip(x1)) + "px";
+    box.style.width = Math.abs(clip(x1) - clip(x0)) + "px";
+    box.classList.remove("ups-hidden");
+}
+
+$("range-select").addEventListener("click", () => {
+    if (!chart.geom)
+        return;
+    rememberInputs();
+    setActiveField(null);
+    selecting = true;
+    $("range-select").setAttribute("aria-pressed", "true");
+    $("chart-box").classList.add("ups-selecting");
+    $("range-hint").textContent = _("Drag across the chart to choose a range, then press Plot.");
+});
+$("range-cancel").addEventListener("click", cancelSelection);
+document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape" && (selecting || saved))
+        cancelSelection();
+});
+
+$("chart").addEventListener("pointerdown", ev => {
+    if (!selecting || xToTime(canvasX(ev), chart.geom) === null)
+        return;
+    ev.preventDefault();
+    dragStart = canvasX(ev);
+    $("chart").setPointerCapture(ev.pointerId);
+    showSelection(dragStart, dragStart);
+});
+$("chart").addEventListener("pointermove", ev => {
+    if (dragStart !== null)
+        showSelection(dragStart, canvasX(ev));
+});
+$("chart").addEventListener("pointerup", ev => {
+    if (dragStart === null)
+        return;
+    const range = dragRange(dragStart, canvasX(ev), chart.geom);
+    showSelection(dragStart, canvasX(ev));
+    dragStart = null;
+    if (range) {
+        $("range-from").value = toLocalInput(range.from);
+        $("range-to").value = toLocalInput(range.to);
+        $("range-live").checked = false;
+    }
+});
+$("chart").addEventListener("click", ev => {
+    if (selecting || !activeField || !chart.geom)
+        return;
+    const t = xToTime(canvasX(ev), chart.geom);
+    if (t === null)
+        return;
+    rememberInputs();
+    $(activeField).value = toLocalInput(t);
+    if (activeField === "range-to")
+        $("range-live").checked = false;
+});
+
+for (const id of ["range-from", "range-to"])
+    $(id).addEventListener("focus", () => setActiveField(id));
+$("range-to").addEventListener("input", () => { $("range-live").checked = false });
+
 $("range-live").addEventListener("change", ev => {
-    $("range-to").disabled = ev.target.checked;
     if (!ev.target.checked && !$("range-to").value)
         $("range-to").value = toLocalInput(Date.now());
 });
 $("range-form").addEventListener("submit", ev => {
     ev.preventDefault();
+    endSelection();
     load();
 });
 $("range-today").addEventListener("click", () => {
+    endSelection();
     setToday();
     load();
 });
+
+/* -------------------------------------------------------------- export */
+
+const outageNotes = new Map(); // cut start time -> note; kept only while the page is open
+
+// Times as logged, with the UTC offset in force then.
+function stamp(t) {
+    const i = series.indexAt(t);
+    return formatStamp(t, i >= 0 ? series.off[i] : -new Date(t).getTimezoneOffset());
+}
+
+function showOutageNotes() {
+    const cuts = (chart.view?.rows ?? []).filter(r => r.class === "cut");
+    const legend = $("exp-outages").querySelector("legend");
+    $("exp-outages").classList.toggle("ups-hidden", !cuts.length);
+    $("exp-outages").replaceChildren(legend, ...cuts.map(cut => {
+        const label = document.createElement("label");
+        label.className = "ups-field";
+        const text = document.createElement("span");
+        text.textContent = stamp(cut.start) + ", " + cutDurationText(cut);
+        const input = document.createElement("input");
+        input.type = "text";
+        input.maxLength = 200;
+        input.value = outageNotes.get(cut.start) ?? "";
+        input.addEventListener("input", () => outageNotes.set(cut.start, input.value));
+        label.append(text, input);
+        return label;
+    }));
+}
+
+function exportEvents(rows) {
+    return rows.map(r => {
+        let until = "";
+        if (r.class !== "event") {
+            if (r.end === null)
+                until = _("not known");
+            else
+                until = r.exact ? stamp(r.end) : cockpit.format(_("between $0 and $1"), stamp(r.lastSeenOff), stamp(r.end));
+        }
+        return {
+            start: stamp(r.start),
+            end: until,
+            duration: r.class === "event" ? "" : cutDurationText(r),
+            min: r.min === null ? "" : volts(r.min),
+            class: r.class,
+            source: r.source === "both" ? _("measured and UPS events") : r.source === "events" ? _("UPS events") : _("measured"),
+            reason: r.reason ?? "",
+            note: r.class === "cut" ? outageNotes.get(r.start) ?? "" : "",
+        };
+    });
+}
+
+// Readings and UPS events of the plotted range, in time order.
+function exportRecords(from, to) {
+    const inRange = t => t >= from && t <= to;
+    const rows = [];
+    for (let i = 0; i < series.length; i++) {
+        if (inRange(series.t[i]))
+            rows.push({ t: series.t[i], i });
+    }
+    const extra = series.events.filter(e => inRange(e.t));
+    if (rows.length + extra.length > MAX_EXPORT_RECORDS)
+        throw new RangeError("too many records");
+    rows.push(...extra.map(e => ({ t: e.t, event: e })));
+    rows.sort((a, b) => a.t - b.t);
+    const num = n => (Number.isFinite(n) ? n.toFixed(1) : "NA");
+    return rows.map(({ t, i, event }) => {
+        const source = event ?? { linev: series.v[i], battv: series.battv[i], bcharge: series.bcharge[i], loadpct: series.loadpct[i] };
+        return {
+            time: stamp(t),
+            linev: num(source.linev),
+            battv: num(source.battv),
+            bcharge: num(source.bcharge),
+            loadpct: num(source.loadpct),
+            tag: event ? "*** EVENT ***" : series.tag[i],
+            reason: event ? event.detail : "",
+        };
+    });
+}
+
+function methodNotes() {
+    const known = key => ups.get(key) || _("unknown");
+    return [
+        cockpit.format(_("UPS: $0, serial number $1."), known("MODEL"), known("SERIALNO")),
+        cockpit.format(_("Limits $0 to $1 V; nominal $2 V."), limits.min.toFixed(1), limits.max.toFixed(1), limits.nominal.toFixed(0)),
+        cockpit.format(_("Power cut: a reading below $0 V, the UPS low transfer voltage, or a power failure reported by the UPS."), limits.outage.toFixed(0)),
+        _("The UPS is read about once a second; a reading is logged when it changes, and every second outside the limits. Very short power failures appear only in the UPS event file."),
+        _("The UPS may report whole volts. A 216 V reading counts as below a 216.2 V limit although it is within that resolution."),
+        _("A UPS is not a calibrated power-quality meter."),
+        _("Where a time is given as \"between\", the return of power was not observed: it happened at some time in that window."),
+    ];
+}
+
+function download() {
+    const view = chart.view;
+    if (!view)
+        return;
+    const checked = id => $(id).checked;
+    const { from, to, end, rows } = view;
+    try {
+        const stats = rangeStats(series, from, to, end, limits);
+        const html = buildExportHtml({
+            title: _("UPS line voltage report"),
+            generated: stamp(Date.now()),
+            period: stamp(from) + " – " + stamp(to),
+            chartPng: checked("exp-graph") ? chart.exportPng() : undefined,
+            summary: checked("exp-summary") ? summaryItems(stats, rows) : undefined,
+            events: checked("exp-events") ? exportEvents(rows) : undefined,
+            notes: checked("exp-notes") ? methodNotes() : undefined,
+            records: checked("exp-records") ? exportRecords(from, to) : undefined,
+            columns: Array.from(document.querySelectorAll("input[name=exp-column]:checked"), c => c.value),
+        });
+        const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+        const link = document.createElement("a");
+        const day = t => stamp(t).slice(0, 10)
+                .replaceAll("-", "");
+        link.href = url;
+        link.download = "ups-report-" + day(from) + "-" + day(to) + ".html";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+        showError("linev", "");
+    } catch (ex) {
+        showError("linev", ex instanceof RangeError
+            ? _("Too many records to export (the limit is 100,000). Choose a shorter range or leave out Records.")
+            : cockpit.format(_("Cannot create the report: $0"), ex.message || String(ex)));
+    }
+}
+
+$("exp-download").addEventListener("click", download);
 
 /* ---------------------------------------------------------------- init */
 
@@ -470,7 +859,7 @@ cockpit.transport.wait(() => {
 
     setToday();
     Promise.resolve(cockpit.file(SYSCONFIG).read())
-            .then(text => { limits = parseLimits(text) })
+            .then(text => { limits = { ...parseLimits(text), gapMs: gapMs(text) } })
             .catch(() => {}) // unreadable: keep the UK defaults
             .finally(load);
 });

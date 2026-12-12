@@ -22,6 +22,9 @@ LINEV_NOMINAL=230
 # apcupsd Network Information Server (NIS) address.
 NIS_HOST=127.0.0.1:3551
 
+# apcupsd's event file: new lines are copied into the log as UPS events.
+#EVENTSFILE=/var/log/apcupsd.events
+
 # Log file. If changed, also update /etc/logrotate.d/apcupsd-linev and
 # /usr/lib/tmpfiles.d/apcupsd-linev.conf.
 LOGFILE=/var/log/apcupsd.linev

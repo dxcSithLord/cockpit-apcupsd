@@ -4,15 +4,41 @@
 # Test double for apcaccess. Each call prints the next LINEV value from
 # $MOCK_DIR/seq (the last value repeats). A value of FAIL exits non-zero,
 # COMMLOST reports STATUS COMMLOST.
+#
+# Optional per-call sequences, indexed like seq (one value per line, the last
+# value repeats):
+#   $MOCK_DIR/status    STATUS value (default ONLINE)
+#   $MOCK_DIR/numxfers  NUMXFERS value; a line of "-" omits the field
+#   $MOCK_DIR/lastxfer  LASTXFER value; a line of "-" omits the field
+# A field is printed only when its file exists, so without these files the
+# output is unchanged. Values are printed with %s, never as the format.
 set -eu
 d=${MOCK_DIR:?MOCK_DIR not set}
 n=$(cat "$d/count" 2>/dev/null || echo 0)
 echo $((n + 1)) > "$d/count"
 v=$(sed -n "$((n + 1))p" "$d/seq")
 [ -n "$v" ] || v=$(tail -n 1 "$d/seq")
+
+# line_of FILE N : line N of FILE, or its last line once N is past the end
+line_of() {
+    local x
+    x=$(sed -n "${2}p" "$1")
+    [ -n "$x" ] || x=$(tail -n 1 "$1")
+    printf '%s' "$x"
+}
+
 status=ONLINE
+if [ -f "$d/status" ]; then status=$(line_of "$d/status" $((n + 1))); fi
 case $v in
     FAIL) exit 1 ;;
     COMMLOST) status=COMMLOST; v=230.0 ;;
 esac
 printf 'APC      : 001,036,0866\nSTATUS   : %s \nLINEV    : %s Volts\nLOADPCT  : 8.0 Percent\nBCHARGE  : 100.0 Percent\nBATTV    : 27.2 Volts\n' "$status" "$v"
+if [ -f "$d/numxfers" ]; then
+    x=$(line_of "$d/numxfers" $((n + 1)))
+    if [ "$x" != - ]; then printf 'NUMXFERS : %s\n' "$x"; fi
+fi
+if [ -f "$d/lastxfer" ]; then
+    x=$(line_of "$d/lastxfer" $((n + 1)))
+    if [ "$x" != - ]; then printf 'LASTXFER : %s\n' "$x"; fi
+fi
