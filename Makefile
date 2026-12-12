@@ -165,6 +165,7 @@ unit-check:
 linev-check:
 	test/linev/test-migrate.sh
 	test/linev/test-monitor.sh
+	test/linev/test-events.sh
 	test/linev/test-live.sh
 
 shellcheck:

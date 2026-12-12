@@ -9,6 +9,14 @@ A [Cockpit](https://cockpit-project.org/) add-on for APC UPSes managed by
   configurable limits drawn on it (by default the UK statutory range for 230 V:
   216.2–253.0 V, −6 % / +10 %; see [Limits for your region](#limits-for-your-region)),
   excursions highlighted, and a live mode that updates every second.
+- **Power events:** power cuts, unmeasured time and UPS events marked on the chart.
+  Where logging stopped during a cut, its duration is given as a range.
+- **Quick ranges:** today, the last week or month, or everything kept.
+- **Choose on the chart:** click to set From or To, or drag with **Select range**.
+- **HTML report:** graph, summary, event table, method notes and records, in one file
+  with no scripts, for example to send to a network operator. Download it, or save it
+  to your home folder on the server. Logs are kept for
+  31 days, so export (or copy the logs) before then.
 - **apcupsd-linev:** a small hardened service that records the voltage **only when
   it changes**, so a day of 1-second monitoring stays small and plots as flat steps.
 
@@ -105,6 +113,7 @@ correctly. See [ARCHITECTURE.md](ARCHITECTURE.md#selinux-and-file-permissions).
 | `LINEV_MIN` / `LINEV_MAX` | `216.2` / `253.0` | Limits (UK default), also drawn on the chart |
 | `LINEV_NOMINAL` | `230` | Nominal voltage, drawn as a dotted line on the chart |
 | `NIS_HOST` | `127.0.0.1:3551` | apcupsd NIS address |
+| `EVENTSFILE` | `/var/log/apcupsd.events` | apcupsd's event file, copied into the log as UPS events |
 
 Restart after changes: `sudo systemctl restart apcupsd-linev`.
 
@@ -143,7 +152,7 @@ Development tasks need Node.js and npm (`make codecheck` installs the lint tools
 make devel-install     # links dist/ into ~/.local/share/cockpit/apcupsd
 make codecheck         # Cockpit static-code: eslint, stylelint, ruff, JSON, CSP, SPDX
 make unit-check        # JavaScript unit tests (Node test runner)
-make linev-check       # monitor tests against a mock UPS (~30 s)
+make linev-check       # monitor tests against a mock UPS (~3 min)
 make shellcheck
 make check             # browser integration tests on a Cockpit test VM (needs KVM)
 ```
