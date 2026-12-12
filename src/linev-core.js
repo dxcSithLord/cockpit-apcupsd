@@ -792,7 +792,7 @@ const MAX_EXPORT_RECORDS = 100000;
 const PNG_URI_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
 const EXPORT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 const EXPORT_STYLE = "body{font-family:sans-serif;margin:2em;color:#151515;background:#fff}" +
-    "img{max-width:100%}table{border-collapse:collapse;font-size:0.85em}" +
+    ".warning{border:2px solid #c9190b;padding:6px}img{max-width:100%}table{border-collapse:collapse;font-size:0.85em}" +
     "th,td{border:1px solid #999;padding:2px 6px;text-align:left}" +
     ".ev-cut{background:#f9d6d6}.ev-low{background:#fde8c4}.ev-high{background:#e5d4f5}" +
     ".ev-unmeasured{background:#e0e0e0}.ev-event{background:#d6e8fa}" +
@@ -822,7 +822,9 @@ const htmlTable = (head, rows) => "<table>\n<thead>" + htmlRow("th", head) + "</
  * A self-contained report: no script, no external links, every value escaped.
  * Parts that are not given are left out.
  */
-export function buildExportHtml({ title, generated, period, chartPng, summary, events, notes, records, columns = [] }) {
+export function buildExportHtml({
+    title, generated, period, warnings = [], chartPng, summary, events, notes, records, columns = [],
+}) {
     if (chartPng !== undefined && !PNG_URI_RE.test(chartPng))
         throw new TypeError("chartPng must be a base64 PNG data URI");
     if (records && records.length > MAX_EXPORT_RECORDS)
@@ -857,5 +859,7 @@ export function buildExportHtml({ title, generated, period, chartPng, summary, e
         "<meta http-equiv=\"content-security-policy\" content=\"" + EXPORT_CSP + "\">\n" +
         "<title>" + escapeHtml(title) + "</title>\n<style>" + EXPORT_STYLE + "</style>\n</head>\n<body>\n" +
         "<h1>" + escapeHtml(title) + "</h1>\n<p>Period: " + escapeHtml(period) + "<br>Generated: " +
-        escapeHtml(generated) + "</p>\n" + parts.join("") + "</body>\n</html>\n";
+        escapeHtml(generated) + "</p>\n" +
+        warnings.map(w => "<p class=\"warning\"><strong>" + escapeHtml(w) + "</strong></p>\n").join("") +
+        parts.join("") + "</body>\n</html>\n";
 }
