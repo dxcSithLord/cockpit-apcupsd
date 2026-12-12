@@ -15,6 +15,8 @@ export const TAGS = ["START", "STOP", "END", "CHANGE", "HOLD", "LOW", "HIGH", "N
 // +10 % / -6 %). Other regions set LINEV_MIN/MAX/NOMINAL in the sysconfig file.
 export const DEFAULT_LIMITS = Object.freeze({ min: 216.2, max: 253.0, nominal: 230.0, isDefault: true });
 export const DAY_MS = 86400000;
+// Logs are rotated daily and kept 31 days, so with today's file up to 32 days.
+export const MAX_RANGE_MS = 32 * DAY_MS;
 
 const STAMP = "(\\d{4})-(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) ([+-])(\\d{2})(\\d{2})";
 const NUM = "(NA|\\d{1,4}(?:\\.\\d+)?)";
@@ -740,8 +742,8 @@ export function eventTable(series, events, from, to, end, limits) {
     return rows.sort((a, b) => a.start - b.start);
 }
 
-// Like formatDuration, but to the second: a DNO report must not round.
-function preciseDuration(ms) {
+/** Like formatDuration, but to the second: a DNO report must not round. */
+export function preciseDuration(ms) {
     const s = Math.round(ms / 1000);
     const parts = [
         [Math.floor(s / 86400), "d"], [Math.floor(s / 3600) % 24, "h"],
@@ -759,7 +761,32 @@ export function cutDurationText({ exact, minDurationMs, maxDurationMs }) {
     return "between " + preciseDuration(minDurationMs) + " and " + preciseDuration(maxDurationMs);
 }
 
+/* ------------------------------------------------------- preset ranges */
+
+const PRESETS = new Map([
+    ["today", now => new Date(now).setHours(0, 0, 0, 0)],
+    ["week", now => now - 7 * DAY_MS],
+    ["month", now => now - 30 * DAY_MS],
+    // everything kept; a minute inside the limit, so it is never refused
+    ["all", now => now - MAX_RANGE_MS + 60000],
+]);
+
+/** Start of a named range that ends now, or null for an unknown name. */
+export function presetRange(name, now) {
+    return PRESETS.get(name)?.(now) ?? null;
+}
+
 /* ----------------------------------------------------------- HTML export */
+
+/**
+ * "ups-report-YYYYMMDDTHHMMSS-<seconds>s.html": the start as logged and the
+ * length, which is shorter than giving both ends. n numbers a later copy.
+ */
+export function reportName(fromStamp, from, to, n = 1) {
+    const start = fromStamp.slice(0, 19).replace(/[-:]/g, "")
+            .replace(" ", "T");
+    return "ups-report-" + start + "-" + Math.round((to - from) / 1000) + "s" + (n > 1 ? "-" + n : "") + ".html";
+}
 
 const MAX_EXPORT_RECORDS = 100000;
 const PNG_URI_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;

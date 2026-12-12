@@ -12,9 +12,9 @@
  */
 
 import {
-    DAY_MS, LiveFeed, Series, buildExportHtml, cutDurationText, dragRange, envelope, eventTable,
-    formatDuration, formatStamp, gapMs, outageThreshold, parseEvents, parseLimits, parseStatus,
-    pickEventFiles, pickFiles, rangeStats, timeTicks, valueRange, xToTime,
+    DAY_MS, LiveFeed, MAX_RANGE_MS, Series, buildExportHtml, cutDurationText, dragRange, envelope,
+    eventTable, formatStamp, gapMs, outageThreshold, parseEvents, parseLimits, parseStatus, pickEventFiles,
+    pickFiles, preciseDuration, presetRange, rangeStats, reportName, timeTicks, valueRange, xToTime,
 } from "./linev-core.js";
 
 const _ = cockpit.gettext;
@@ -24,7 +24,6 @@ const LOG_DIR = "/var/log";
 const LOG_FILE = LOG_DIR + "/apcupsd.linev";
 const SYSCONFIG = "/etc/sysconfig/apcupsd-linev";
 const STATUS_INTERVAL_MS = 5000;
-const MAX_RANGE_MS = 31 * DAY_MS;
 const MAX_EXPORT_RECORDS = 100000;
 // The report is read on paper or another machine: fixed light colours and size.
 const EXPORT_SIZE = { width: 1600, height: 600, key: 30 };
@@ -417,9 +416,9 @@ function summaryItems(stats, rows) {
     return [
         [_("Minimum"), volts(stats.min)],
         [_("Maximum"), volts(stats.max)],
-        [_("Outside limits"), cockpit.format(_("$0 times, $1 in total"), stats.excursions, formatDuration(stats.outMs))],
+        [_("Outside limits"), cockpit.format(_("$0 times, $1 in total"), stats.excursions, preciseDuration(stats.outMs))],
         [_("Power cuts"), cuts.length ? cuts.map(cutDurationText).join("; ") : "0"],
-        [_("Not measured"), formatDuration(stats.unmeasuredMs)],
+        [_("Not measured"), preciseDuration(stats.unmeasuredMs)],
         [_("Comms lost"), String(stats.commLost)],
     ];
 }
@@ -441,12 +440,6 @@ function toLocalInput(ms) {
     const p = n => String(n).padStart(2, "0");
     return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) +
         "T" + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
-}
-
-function startOfToday() {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d.getTime();
 }
 
 function stopLive() {
@@ -515,20 +508,21 @@ async function readEvents(names) {
     return lists.flat();
 }
 
-async function load() {
+// fromOldest: start at the oldest record read ("All")
+async function load({ fromOldest = false } = {}) {
     const id = ++loadId;
     stopLive();
     showError("linev", "");
 
     const isLive = $("range-live").checked;
-    const from = new Date($("range-from").value).getTime();
+    let from = new Date($("range-from").value).getTime();
     const to = isLive ? Date.now() : new Date($("range-to").value).getTime();
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
         showError("linev", _("Enter a valid range: From must be before To."));
         return;
     }
     if (to - from > MAX_RANGE_MS) {
-        showError("linev", _("The range can be at most 31 days (the logs are kept for 31 days)."));
+        showError("linev", _("The range can be at most 32 days (the logs are kept for 31 days and today)."));
         return;
     }
 
@@ -563,6 +557,10 @@ async function load() {
             next.addText(text.endsWith("\n") ? text : text + "\n");
         next.sort();
         series = next;
+        if (fromOldest && next.length) {
+            from = Math.max(from, next.t[0]);
+            $("range-from").value = toLocalInput(from);
+        }
         if (!files.length)
             showError("linev", _("No line-voltage logs found for this range."));
     } catch (ex) {
@@ -590,10 +588,16 @@ async function load() {
     showOutageNotes();
 }
 
-function setToday() {
-    $("range-from").value = toLocalInput(startOfToday());
-    $("range-to").value = toLocalInput(Date.now());
+// Set the inputs to a named range ending now.
+function setPreset(name) {
+    const now = Date.now();
+    const from = presetRange(name, now);
+    if (from === null)
+        return false;
+    $("range-from").value = toLocalInput(from);
+    $("range-to").value = toLocalInput(now);
     $("range-live").checked = true;
+    return true;
 }
 
 /* ------------------------------------------------- choosing on the chart */
@@ -713,10 +717,12 @@ $("range-form").addEventListener("submit", ev => {
     endSelection();
     load();
 });
-$("range-today").addEventListener("click", () => {
+$("range-preset").addEventListener("change", ev => {
+    const name = ev.target.value;
+    ev.target.value = ""; // so the same choice can be made again
     endSelection();
-    setToday();
-    load();
+    if (setPreset(name))
+        load({ fromOldest: name === "all" });
 });
 
 /* -------------------------------------------------------------- export */
@@ -833,9 +839,8 @@ function buildReport() {
             records: checked("exp-records") ? exportRecords(from, to) : undefined,
             columns: Array.from(document.querySelectorAll("input[name=exp-column]:checked"), c => c.value),
         });
-        const day = t => stamp(t).slice(0, 10)
-                .replaceAll("-", "");
-        return { name: "ups-report-" + day(from) + "-" + day(to) + ".html", html };
+        const start = stamp(from);
+        return { name: n => reportName(start, from, to, n), html };
     } catch (ex) {
         exportStatus(ex instanceof RangeError
             ? _("Too many records to export (the limit is 100,000). Choose a shorter range or leave out Records.")
@@ -862,10 +867,24 @@ function download() {
     reportUrl = URL.createObjectURL(new Blob([report.html], { type: "application/octet-stream" }));
     const link = $("exp-link");
     link.href = reportUrl;
-    link.download = report.name;
-    exportStatus(cockpit.format(_("Created $0. If no download started:"), report.name));
+    link.download = report.name(1);
+    exportStatus(cockpit.format(_("Created $0. If no download started:"), link.download));
     link.classList.remove("ups-hidden");
     link.click();
+}
+
+// Never overwrite: tag "-" means "only if the file does not exist".
+async function writeNewFile(dir, report) {
+    for (let n = 1; ; n++) {
+        const path = dir + "/" + report.name(n);
+        try {
+            await cockpit.file(path).replace(report.html, "-");
+            return path;
+        } catch (ex) {
+            if (ex.problem !== "change-conflict" || n >= 100)
+                throw ex;
+        }
+    }
 }
 
 // For browsers that will not download from Cockpit: write to the user's home folder.
@@ -876,8 +895,7 @@ async function saveOnServer() {
     exportStatus(_("Saving…"));
     try {
         const { home } = await cockpit.user();
-        const path = home + "/" + report.name;
-        await cockpit.file(path).replace(report.html);
+        const path = await writeNewFile(home, report);
         exportStatus(cockpit.format(_("Saved on the server as $0"), path));
     } catch (ex) {
         exportStatus(cockpit.format(_("Cannot save the report: $0"), ex.message || String(ex)));
@@ -894,9 +912,9 @@ cockpit.transport.wait(() => {
     document.addEventListener("visibilitychange", refreshStatus);
     refreshStatus();
 
-    setToday();
+    setPreset("today");
     Promise.resolve(cockpit.file(SYSCONFIG).read())
             .then(text => { limits = { ...parseLimits(text), gapMs: gapMs(text) } })
             .catch(() => {}) // unreadable: keep the UK defaults
-            .finally(load);
+            .finally(() => load());
 });

@@ -11,6 +11,7 @@ A [Cockpit](https://cockpit-project.org/) add-on for APC UPSes managed by
   excursions highlighted, and a live mode that updates every second.
 - **Power events:** power cuts, unmeasured time and UPS events marked on the chart.
   Where logging stopped during a cut, its duration is given as a range.
+- **Quick ranges:** today, the last week or month, or everything kept.
 - **Choose on the chart:** click to set From or To, or drag with **Select range**.
 - **HTML report:** graph, summary, event table, method notes and records, in one file
   with no scripts, for example to send to a network operator. Download it, or save it

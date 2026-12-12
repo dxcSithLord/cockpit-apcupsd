@@ -158,3 +158,10 @@ records throws `RangeError`; exactly 100,000 is allowed.
 `make unit-check` and `make linev-check` (also runnable in the local Iron Bank Node image with
 `--tmpfs /tmp`). Browser behaviour goes in `test/check-application` (needs a test VM; not in CI).
 Update `ARCHITECTURE.md` (with diagrams) and `README.md`. graphify is not installed.
+
+## R7. Preset ranges and report names (added 2026-12-12)
+- R7.1 "Show up to now" offers Today (since midnight), Week (7 days), Month (30 days) and All
+  (from the oldest record kept). All are live. The range limit is 32 days.
+- R7.2 Reports are named `ups-report-YYYYMMDDTHHMMSS-<seconds>s.html` (start as logged, length).
+  Saving on the server never overwrites: it adds `-2`, `-3`, ...
+- R7.3 Dip and unmeasured totals are shown to the second.

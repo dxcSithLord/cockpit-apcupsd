@@ -77,9 +77,18 @@
           <button type="submit" class="pf-v6-c-button pf-m-primary" id="range-plot">
             <span class="pf-v6-c-button__text" translate="yes">Plot</span>
           </button>
-          <button type="button" class="pf-v6-c-button pf-m-secondary" id="range-today">
-            <span class="pf-v6-c-button__text" translate="yes">Today</span>
-          </button>
+          <label class="ups-field">
+            <span translate="yes">Show up to now</span>
+            <span class="pf-v6-c-form-control">
+              <select id="range-preset">
+                <option value="" translate="yes">Choose…</option>
+                <option value="today" translate="yes">Today</option>
+                <option value="week" translate="yes">Week</option>
+                <option value="month" translate="yes">Month</option>
+                <option value="all" translate="yes">All</option>
+              </select>
+            </span>
+          </label>
           <button type="button" class="pf-v6-c-button pf-m-secondary" id="range-select" aria-pressed="false">
             <span class="pf-v6-c-button__text" translate="yes">Select range</span>
           </button>

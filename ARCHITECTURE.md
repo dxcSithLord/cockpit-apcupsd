@@ -311,7 +311,10 @@ sequenceDiagram
   danger colour.
 - Colours come from PatternFly tokens (with fallbacks), so the chart follows the
   light/dark theme; it redraws when the theme class changes.
-- Ranges are limited to 31 days, matching log retention.
+- Ranges are limited to 32 days: 31 rotated days and today. "Show up to now"
+  offers today, 7 days, 30 days, or all records kept, each live.
+- Reports are named `ups-report-<start>-<seconds>s.html`; **Save on server** adds
+  `-2`, `-3`, ... instead of overwriting.
 
 ### Choosing a range on the chart
 
