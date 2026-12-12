@@ -112,6 +112,53 @@ body {
   white-space: pre;
 }
 
+/* range being chosen on the chart */
+.ups-selection {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ups-line) 20%, transparent);
+  border-inline: 2px solid var(--ups-line);
+}
+
+.ups-chart.ups-selecting canvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* the From or To field that the next click on the chart will fill */
+.ups-field.ups-active .pf-v6-c-form-control {
+  outline: 2px solid var(--ups-line);
+}
+
+.ups-export fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin-block-end: 1rem;
+  border: 1px solid var(--ups-grid);
+}
+
+.ups-swatch {
+  display: inline-block;
+  inline-size: 1rem;
+  block-size: 0.75rem;
+  margin-inline-start: 0.8rem;
+  border: 1px solid var(--ups-grid);
+}
+
+.ups-swatch-cut {
+  background: color-mix(in srgb, var(--ups-danger) 30%, transparent);
+}
+
+.ups-swatch-unmeasured {
+  background: repeating-linear-gradient(45deg, var(--ups-subtle) 0 1px, transparent 1px 4px);
+}
+
+.ups-mark {
+  margin-inline-start: 0.8rem;
+}
+
 .ups-legend {
   display: flex;
   flex-wrap: wrap;

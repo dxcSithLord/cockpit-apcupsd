@@ -77,10 +77,26 @@
           <button type="submit" class="pf-v6-c-button pf-m-primary" id="range-plot">
             <span class="pf-v6-c-button__text" translate="yes">Plot</span>
           </button>
-          <button type="button" class="pf-v6-c-button pf-m-secondary" id="range-today">
-            <span class="pf-v6-c-button__text" translate="yes">Today</span>
+          <label class="ups-field">
+            <span translate="yes">Show up to now</span>
+            <span class="pf-v6-c-form-control">
+              <select id="range-preset">
+                <option value="" translate="yes">Choose…</option>
+                <option value="today" translate="yes">Today</option>
+                <option value="week" translate="yes">Week</option>
+                <option value="month" translate="yes">Month</option>
+                <option value="all" translate="yes">All</option>
+              </select>
+            </span>
+          </label>
+          <button type="button" class="pf-v6-c-button pf-m-secondary" id="range-select" aria-pressed="false">
+            <span class="pf-v6-c-button__text" translate="yes">Select range</span>
+          </button>
+          <button type="button" class="pf-v6-c-button pf-m-link ups-hidden" id="range-cancel">
+            <span class="pf-v6-c-button__text" translate="yes">Cancel</span>
           </button>
         </form>
+        <p class="ups-meta" id="range-hint" aria-live="polite"></p>
 
         <div class="pf-v6-c-alert pf-m-danger pf-m-inline ups-hidden" id="linev-error" role="alert">
           <p class="pf-v6-c-alert__title" id="linev-error-text"></p>
@@ -88,15 +104,52 @@
 
         <div class="ups-chart" id="chart-box">
           <canvas id="chart" role="img" aria-label="Line voltage chart"></canvas>
+          <div class="ups-selection ups-hidden" id="chart-selection" aria-hidden="true"></div>
           <div class="ups-tooltip ups-hidden" id="chart-tip" aria-hidden="true"></div>
         </div>
         <p class="ups-legend">
           <span class="ups-key ups-key-line"></span><span translate="yes">Line voltage</span>
           <span class="ups-key ups-key-limit"></span><span id="legend-limits"></span>
           <span class="ups-key ups-key-nominal"></span><span id="legend-nominal"></span>
+          <span class="ups-swatch ups-swatch-cut"></span><span translate="yes">■ Power cut</span>
+          <span class="ups-swatch ups-swatch-unmeasured"></span><span translate="yes">Not measured</span>
+          <span class="ups-mark" translate="yes">▼ Below limit</span>
+          <span class="ups-mark" translate="yes">▲ Above limit</span>
+          <span class="ups-mark" translate="yes">◆ UPS event</span>
         </p>
 
         <dl class="pf-v6-c-description-list pf-m-horizontal pf-m-3-col-on-lg" id="linev-stats"></dl>
+
+        <details class="ups-raw ups-export">
+          <summary translate="yes">Export to HTML</summary>
+          <fieldset>
+            <legend translate="yes">Include</legend>
+            <label class="ups-check"><input type="checkbox" id="exp-graph" checked="checked" /><span translate="yes">Graph</span></label>
+            <label class="ups-check"><input type="checkbox" id="exp-summary" checked="checked" /><span translate="yes">Summary</span></label>
+            <label class="ups-check"><input type="checkbox" id="exp-events" checked="checked" /><span translate="yes">Event table</span></label>
+            <label class="ups-check"><input type="checkbox" id="exp-notes" checked="checked" /><span translate="yes">Method notes</span></label>
+            <label class="ups-check"><input type="checkbox" id="exp-records" /><span translate="yes">Records</span></label>
+          </fieldset>
+          <fieldset>
+            <legend translate="yes">Record columns</legend>
+            <label class="ups-check"><input type="checkbox" name="exp-column" value="linev" checked="checked" /><span translate="yes">Line voltage</span></label>
+            <label class="ups-check"><input type="checkbox" name="exp-column" value="battv" /><span translate="yes">Battery voltage</span></label>
+            <label class="ups-check"><input type="checkbox" name="exp-column" value="bcharge" /><span translate="yes">Battery charge</span></label>
+            <label class="ups-check"><input type="checkbox" name="exp-column" value="loadpct" /><span translate="yes">Load</span></label>
+            <label class="ups-check"><input type="checkbox" name="exp-column" value="tag" checked="checked" /><span translate="yes">Tag</span></label>
+            <label class="ups-check"><input type="checkbox" name="exp-column" value="reason" checked="checked" /><span translate="yes">Event detail</span></label>
+          </fieldset>
+          <fieldset id="exp-outages">
+            <legend translate="yes">Notes for power cuts (not saved)</legend>
+          </fieldset>
+          <button type="button" class="pf-v6-c-button pf-m-primary" id="exp-download">
+            <span class="pf-v6-c-button__text" translate="yes">Download report</span>
+          </button>
+          <button type="button" class="pf-v6-c-button pf-m-secondary" id="exp-save">
+            <span class="pf-v6-c-button__text" translate="yes">Save on server</span>
+          </button>
+          <p class="ups-meta" role="status"><span id="exp-status"></span> <a class="ups-hidden" id="exp-link" translate="yes">Save the report from here</a></p>
+        </details>
       </div>
     </section>
   </main>

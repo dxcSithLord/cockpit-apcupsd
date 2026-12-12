@@ -17,6 +17,8 @@ its local Network Information Server (NIS) on 127.0.0.1:3551.
 flowchart LR
     UPS[APC UPS] -->|USB HID| APCUPSD[apcupsd<br/>NIS 127.0.0.1:3551]
     APCUPSD --> EV[/var/log/apcupsd.events/]
+    EV -->|new lines| MON
+    EV -->|event history| LV
     APCUPSD -->|apcaccess status, every 1 s| MON[apcupsd-linev-monitor<br/>user apcmon]
     MON -->|changes and boundaries only| LOG[/var/log/apcupsd.linev*<br/>0640 apcmon:apclog/]
     TIMER[apcupsd-linev-rotate.timer<br/>00:00:00] --> LR[logrotate]
@@ -41,7 +43,7 @@ it but does not configure, patch or extend it.
 | Configuration | `/etc/apcupsd/apcupsd.conf` ([`apcupsd.conf(5)`][conf]) | `/etc/sysconfig/apcupsd-linev` |
 | Status interface | NIS on 127.0.0.1:3551, read with `apcaccess` ([`apcaccess(8)`][apcaccess]) | Uses `apcaccess status` only |
 | Event handling and shutdown | `apccontrol` and `/etc/apcupsd/*` scripts ([`apccontrol(8)`][apccontrol]) | None |
-| Files written | `/var/log/apcupsd.events`, `STATFILE` (`/var/log/apcupsd.status`) | `/var/log/apcupsd.linev*` only |
+| Files written | `/var/log/apcupsd.events`, `STATFILE` (`/var/log/apcupsd.status`) | `/var/log/apcupsd.linev*` only (reads `apcupsd.events*`) |
 | Log rotation | `/etc/logrotate.d/apcupsd` (events file, packaged by EPEL) | `/etc/logrotate.d/apcupsd-linev` |
 
 The only requirement on apcupsd's side is `NETSERVER on`, which is the default; this
@@ -100,13 +102,31 @@ the UPS model does not report.
 HOLD, END and STOP repeat the *logged* level, so plots stay flat even with
 `HYSTERESIS` above 0.
 
+### UPS events
+
+An event is an **extra** line with 7 fields, so the records above are unchanged and
+an older page only counts it as a skipped line:
+
+```text
+2026-12-04 13:26:45 +0000<TAB>NA<TAB>NA<TAB>NA<TAB>NA<TAB>*** EVENT ***<TAB>Power failure.
+```
+
+| Source | Written when | Values |
+|---|---|---|
+| Status | `STATUS` changes or `NUMXFERS` rises (a transfer too short to sample), from the second good sample on. Detail: `UPS status <STATUS>; last transfer: <LASTXFER>` | The sample's |
+| `EVENTSFILE` | A line appears in `apcupsd.events` after the monitor started, also during COMMLOST. Keeps apcupsd's own time | `NA` |
+
+The detail is limited to 200 printable ASCII characters, so text from apcupsd cannot
+add fields or lines. Lines are remembered by content, because apcupsd trims the
+file and logrotate truncates it.
+
 ### Monitor decision logic (per sample)
 
 ```mermaid
 flowchart TD
     A[read apcaccess status] -->|fail| B{COMMLOST already written?}
     B -->|no| C[HOLD if due, write COMMLOST, forget level]
-    B -->|yes| Z[sleep INTERVAL]
+    Z[sleep INTERVAL]
     A -->|ok| D{level logged?}
     D -->|no| E[write START]
     D -->|yes| F{outside limits now,<br/>or last logged outside?}
@@ -114,11 +134,14 @@ flowchart TD
     F -->|no| H{moved more than HYSTERESIS?}
     H -->|yes| I[HOLD if due, write CHANGE]
     H -->|no| J[remember sample, write nothing]
-    C --> Z
-    E --> Z
-    G --> Z
-    I --> Z
-    J --> Z
+    E --> S[event line if STATUS or NUMXFERS changed]
+    G --> S
+    I --> S
+    J --> S
+    B -->|yes| V
+    C --> V[copy new apcupsd.events lines]
+    S --> V
+    V --> Z
 ```
 
 Voltages are compared as integer tenths of a volt; digits past 0.1 V are truncated.
@@ -288,7 +311,43 @@ sequenceDiagram
   danger colour.
 - Colours come from PatternFly tokens (with fallbacks), so the chart follows the
   light/dark theme; it redraws when the theme class changes.
-- Ranges are limited to 31 days, matching log retention.
+- Ranges are limited to 32 days: 31 rotated days and today. "Show up to now"
+  offers today, 7 days, 30 days, or all records kept, each live.
+- Reports are named `ups-report-<start>-<seconds>s.html`; **Save on server** adds
+  `-2`, `-3`, ... instead of overwriting.
+
+### Choosing a range on the chart
+
+With From or To selected, a click on the plot fills that field. **Select range**
+lets a drag fill both. Nothing is plotted until **Plot**; **Cancel** or Escape
+restores the previous values.
+
+### Power cuts and unmeasured time
+
+| Term | Rule |
+|---|---|
+| Power cut | A reading below the UPS low transfer voltage (`LOTRANS`; half the nominal if unknown), or a power failure in the events |
+| Unmeasured | A `START` follows anything but `END`, `STOP` or `COMMLOST`; or nothing follows an out-of-limit record for `max(10 s, 3 x INTERVAL)` |
+
+```mermaid
+flowchart LR
+    OFF[first evidence power is off] --> LAST[last evidence it is off]
+    LAST --> Q{monitored until<br/>power was seen again?}
+    Q -->|yes| X[exact duration]
+    Q -->|no| B[between: last seen off<br/>and first seen on]
+```
+
+When the host or monitor was down, the time power returned is not known, so the
+page gives both bounds and never counts the whole gap as a power cut. A normal
+reading within 10 s of a power failure is ignored, because apcupsd's values lag.
+
+### HTML report
+
+`buildExportHtml` (pure, unit-tested) makes one file from any of: the graph (a
+1600-pixel PNG with a key), summary, event table, method notes and records with
+chosen columns. It has no script or external links, a `default-src 'none'` CSP and
+every value escaped. Records are limited to 100,000. Notes typed for power cuts
+are kept only while the page is open.
 
 ### Status tab
 
@@ -360,8 +419,9 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Control | How |
 |---|---|
 | Least privilege (AC-6) | Monitor runs as non-login `apcmon` with no capabilities; the page runs as the logged-in user and needs only membership of `apclog` to read logs. No administrative access is needed. |
-| Command injection (OWASP A03, CWE-78) | Every command uses `cockpit.spawn()` with a fixed argument array and no shell. The only variable argument is a log file name that must match `^apcupsd\.linev(-\d{8})?(\.gz)?$` and is passed after `--`. |
-| Cross-site scripting (CWE-79) | All system text is written with `textContent`; no `innerHTML`. |
+| Command injection (OWASP A03, CWE-78) | Every command uses `cockpit.spawn()` with a fixed argument array and no shell. The only variable arguments are file names that must match `^apcupsd\.linev(-\d{8})?(\.gz)?$` or `^apcupsd\.events(-\d{8})?(\.gz)?$`, passed after `--`. |
+| Cross-site scripting (CWE-79) | All system text is written with `textContent`; no `innerHTML`. The HTML report escapes every value and accepts only a PNG data URI as its image. |
+| Log injection (CWE-117) | Event detail from apcupsd is reduced to printable ASCII before it is logged; the page accepts nothing else. |
 | Content security policy (OWASP A05) | The manifest sets no policy, so Cockpit's strict default applies (no inline script). `test/check-manifest-csp` and Cockpit's static-code fail on `unsafe-*`. |
 | Input validation | Log lines must match a strict pattern; anything else is counted as skipped. Monitor settings and UPS values are regex-validated. |
 | Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). |
@@ -375,7 +435,7 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Cockpit static checks | `make codecheck` | Cockpit's `test/common/static-code` (as in the Starter Kit): eslint, stylelint, ruff, JSON, unsafe CSP, SPDX headers, translatable strings; plus the manifest CSP check |
 | | | ESLint 10 with `eslint.config.js`: the Starter Kit rules plus the core of `standard` via `@stylistic`. Cockpit itself still uses ESLint 8 with `eslint-config-standard`, which does not support ESLint 9 or 10; this project moved on because ESLint 8 has been end-of-life since 2024-10-05. |
 | Unit tests | `make unit-check` | `linev-core.js`: parsing, gaps, envelope, stats, file choice, ticks (Node's built-in test runner) |
-| Monitor tests | `make linev-check` | Monitor against a mock UPS: tags, limits, comms loss, rotation with and without SIGHUP, repeated renames at random moments (no record in the wrong file, none lost), hysteresis, bad settings |
+| Monitor tests | `make linev-check` | Monitor against a mock UPS: UPS events (status and events file), tags, limits, comms loss, rotation with and without SIGHUP, repeated renames at random moments (no record in the wrong file, none lost), hysteresis, bad settings |
 | Live mode end-to-end | `make linev-check` | Real monitor, real `tail -F`, several rotations, output fed through `LiveFeed` in random-sized pieces: the live series must equal the files, END lines excepted |
 | Migration | `make linev-check` | `apcupsd-linev-migrate` against a scratch root with leftover files: `--check` changes nothing, files are backed up, a second run is a no-op, unrelated files are untouched |
 | ShellCheck | `make shellcheck` | Monitor and test scripts |
@@ -391,7 +451,9 @@ and fails if eslint or stylelint were skipped.
 - The real sample period is `INTERVAL` plus the time for one `apcaccess` call and the
   parse: about 1.008 s on the target host (see "Reading values from apcupsd").
 - apcaccess reports apcupsd's cached values; polling faster than apcupsd refreshes
-  adds nothing.
+  adds nothing. On the development host (Back-UPS BE1050G2, USB) `LINEV` changes on a
+  cycle of about 10.5 s (94 % of 76,500 changes were a multiple of 10-11 s apart), so
+  shorter dips can be missed and durations are accurate only to about 10 s.
 - If the monitor is killed without writing STOP (for example `kill -9`), the chart
   holds the last value until the next record. The page shows the monitor's systemd
   state next to the chart title so this is visible.

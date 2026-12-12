@@ -9,7 +9,9 @@ here=$(cd "${0%/*}" && pwd)
 monitor="$here/../../linev/apcupsd-linev-monitor"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export MOCK_DIR="$work" APCACCESS="$here/mock-apcaccess" LOGFILE="$work/out.log"
+export MOCK_DIR="$work" APCACCESS="$here/mock-apcaccess" LOGFILE="$work/out.log" \
+    EVENTSFILE="$work/apcupsd.events"
+: > "$EVENTSFILE"
 failures=0
 
 tags() { cut -f6 "$1" | tr '\n' ' ' | sed 's/ $//'; }

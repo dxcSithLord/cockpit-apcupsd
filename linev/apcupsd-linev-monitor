@@ -13,6 +13,10 @@
 #
 # Tags: START STOP END CHANGE HOLD LOW HIGH NORMAL COMMLOST
 #
+# UPS events are extra lines, so older readers can skip them:
+#   YYYY-MM-DD HH:MM:SS +ZZZZ <TAB> ... LOADPCT <TAB> *** EVENT *** <TAB> DETAIL
+# They come from changes of STATUS / NUMXFERS and from new lines of EVENTSFILE.
+#
 # Signals: HUP       = log was rotated: check now (rotation is also detected
 #                      without it, by comparing the open file with LOGFILE)
 #          TERM/INT  = write STOP and exit
@@ -30,9 +34,11 @@ HYSTERESIS=${HYSTERESIS:-0}
 LINEV_MIN=${LINEV_MIN:-216.2}
 LINEV_MAX=${LINEV_MAX:-253.0}
 LOGFILE=${LOGFILE:-/var/log/apcupsd.linev}
+EVENTSFILE=${EVENTSFILE:-/var/log/apcupsd.events}
 
 readonly NUM_RE='^[0-9]{1,4}(\.[0-9]+)?$'
 readonly TS_FMT='%Y-%m-%d %H:%M:%S %z'
+readonly EVENT_LINE_RE='^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [+-][0-9]{4})  (.*)$'
 
 log()  { printf 'apcupsd-linev-monitor: %s\n' "$*" >&2; }
 die()  { log "ERROR: $*"; exit 1; }
@@ -51,6 +57,7 @@ if ! [[ $INTERVAL =~ ^[0-9]{1,4}$ ]] || (( INTERVAL < 1 || INTERVAL > 3600 )); t
     die "INTERVAL must be an integer 1-3600"
 fi
 [[ $LOGFILE =~ ^/[A-Za-z0-9._/-]+$ && $LOGFILE != *..* ]] || die "LOGFILE path is invalid"
+[[ $EVENTSFILE =~ ^/[A-Za-z0-9._/-]+$ && $EVENTSFILE != *..* ]] || die "EVENTSFILE path is invalid"
 to_tenths "$HYSTERESIS" HYST || die "HYSTERESIS must be a number"
 to_tenths "$LINEV_MIN"  VMIN || die "LINEV_MIN must be a number"
 to_tenths "$LINEV_MAX"  VMAX || die "LINEV_MAX must be a number"
@@ -67,12 +74,15 @@ last_ts=''     # time of the latest sample still at the logged level
 lvl_ts=''      # time the logged level was written
 stop_req=0 sleep_pid='' sample_ok=0
 R_LINEV='' R_BATTV='' R_BCHG='' R_LOAD='' R_LINEV_T=0
+R_STATUS='' R_XFERS='' R_LASTXFER=''
+baseline=0 prev_status='' prev_xfers=''   # for status events
+declare -A seen_events=()                 # EVENTSFILE lines already dealt with
 
 # read_ups : one apcaccess call -> R_* values. Returns 1 on any failure.
 # LINEV is required; other fields become NA if the UPS does not report them.
 read_ups() {
     local out key val status=''
-    R_LINEV='' R_BATTV='' R_BCHG='' R_LOAD=''
+    R_LINEV='' R_BATTV='' R_BCHG='' R_LOAD='' R_XFERS='' R_LASTXFER=''
     out=$(timeout 5 "$APCACCESS" status "$NIS_HOST" 2>/dev/null) || return 1
     while IFS=: read -r key val; do
         key=${key//[[:space:]]/}
@@ -83,9 +93,14 @@ read_ups() {
             BATTV)   R_BATTV=${val%%[[:space:]]*} ;;
             BCHARGE) R_BCHG=${val%%[[:space:]]*} ;;
             LOADPCT) R_LOAD=${val%%[[:space:]]*} ;;
+            NUMXFERS) R_XFERS=${val%%[[:space:]]*} ;;
+            LASTXFER) R_LASTXFER=$val ;;
         esac
     done <<< "$out"
     [[ $status != *COMMLOST* ]] || return 1
+    R_STATUS=${status%"${status##*[![:space:]]}"}
+    R_LASTXFER=${R_LASTXFER%"${R_LASTXFER##*[![:space:]]}"}
+    [[ $R_XFERS =~ ^[0-9]{1,9}$ ]] || R_XFERS=''
     [[ $R_LINEV =~ $NUM_RE ]] || return 1
     [[ $R_BATTV =~ $NUM_RE ]] || R_BATTV=NA
     [[ $R_BCHG  =~ $NUM_RE ]] || R_BCHG=NA
@@ -120,6 +135,51 @@ record() {
     lvl_t=$R_LINEV_T lvl_ts=$1 held=0 have_level=1
 }
 
+# emit_event TS LINEV BATTV BCHARGE LOADPCT DETAIL
+# DETAIL comes from apcupsd: anything but printable ASCII becomes a space, so it
+# cannot add fields or lines. LC_ALL=C makes this byte-wise.
+emit_event() {
+    local detail=${6//[^ -~]/ }
+    detail=${detail#"${detail%%[! ]*}"}
+    detail=${detail%"${detail##*[! ]}"}
+    detail=${detail:0:200}
+    [[ -n $detail ]] || return 0
+    printf '%s\t%s\t%s\t%s\t%s\t*** EVENT ***\t%s\n' "$1" "$2" "$3" "$4" "$5" "$detail" >&3 ||
+        log "write to $LOGFILE failed"
+}
+
+# status_event TS : log a change of STATUS, or a transfer too short to sample.
+status_event() {
+    local changed=0
+    if (( baseline )); then
+        [[ $R_STATUS == "$prev_status" ]] || changed=1
+        if [[ -n $R_XFERS && -n $prev_xfers ]] && (( 10#$R_XFERS > 10#$prev_xfers )); then changed=1; fi
+    fi
+    if (( changed )); then
+        emit_event "$1" "$R_LINEV" "$R_BATTV" "$R_BCHG" "$R_LOAD" \
+            "UPS status $R_STATUS; last transfer: ${R_LASTXFER:-Unknown}"
+    fi
+    baseline=1 prev_status=$R_STATUS
+    if [[ -n $R_XFERS ]]; then prev_xfers=$R_XFERS; fi
+}
+
+# copy_events [skip] : write each line of EVENTSFILE not seen before, with its
+# own time. "skip" only remembers them (the lines present at start). The file
+# is truncated and trimmed by others, so lines are remembered, not positions.
+copy_events() {
+    local lines=() line
+    [[ -f $EVENTSFILE && -r $EVENTSFILE ]] || return 0
+    mapfile -n 2000 lines < "$EVENTSFILE" || return 0
+    for line in "${lines[@]}"; do
+        [[ $line == *$'\n' ]] || continue      # still being written
+        line=${line%$'\n'}
+        [[ -n $line && -z ${seen_events[$line]:-} ]] || continue
+        seen_events[$line]=1
+        [[ ${1:-} != skip && $line =~ $EVENT_LINE_RE ]] || continue
+        emit_event "${BASH_REMATCH[1]}" NA NA NA NA "${BASH_REMATCH[2]}"
+    done
+}
+
 # Rotation is detected by comparing the open file (fd 3) with the file now at
 # $LOGFILE. It is checked after every sample, just before anything is written,
 # so once logrotate has renamed the file no sample goes to the old file.
@@ -150,6 +210,7 @@ trap ':' HUP   # only interrupts the sleep; see log_rotated
 trap 'stop_req=1' TERM INT
 
 open_log || die "cannot open $LOGFILE for append"
+copy_events skip
 log "started: interval=${INTERVAL}s hysteresis=${HYSTERESIS}V limits=${LINEV_MIN}-${LINEV_MAX}V log=$LOGFILE"
 
 while (( ! stop_req )); do
@@ -181,6 +242,7 @@ while (( ! stop_req )); do
             fi
         fi
         lvl_out=$out
+        status_event "$ts"
     elif (( ! comm_lost )); then
         printf -v ts "%($TS_FMT)T" -1
         hold
@@ -188,6 +250,8 @@ while (( ! stop_req )); do
         log "cannot read UPS data from apcupsd at $NIS_HOST"
         comm_lost=1 have_level=0 held=0 lvl_out=0
     fi
+    if (( ! sample_ok )); then baseline=0; fi
+    copy_events
 
     if (( stop_req )); then break; fi
     sleep "$INTERVAL" & sleep_pid=$!

@@ -45,6 +45,20 @@ process.on("SIGTERM", () => {
 });
 
 function key(t, tag, v) { return t + "|" + tag + "|" + v }
+function evKey(t, detail) { return t + "|" + detail }
+
+// multiset difference: keys in `live` but not `disk` (extra), and the reverse (missing)
+function diff(live, disk) {
+    const count = new Map();
+    for (const k of disk) count.set(k, (count.get(k) || 0) + 1);
+    const extra = [];
+    for (const k of live) {
+        if (count.get(k)) count.set(k, count.get(k) - 1);
+        else extra.push(k);
+    }
+    const missing = [...count].flatMap(([k, n]) => Array(n).fill(k));
+    return { missing, extra };
+}
 
 function check() {
     const s = feed.series;
@@ -55,23 +69,20 @@ function check() {
             .filter(f => f === base || f.startsWith(base + "."))
             .sort((a, b) => (a === base) - (b === base) || Number(a.split(".").pop()) - Number(b.split(".").pop()));
     const disk = [];
+    const diskEv = [];
     for (const f of files)
         for (const line of readFileSync(join(dir, f), "utf8").split("\n"))
             if (line) {
                 const r = parseLine(line);
-                disk.push(key(r.t, r.tag, r.linev));
+                if (r.tag === "EVENT") diskEv.push(evKey(r.t, r.detail));
+                else disk.push(key(r.t, r.tag, r.linev));
             }
 
-    // multiset difference
-    const count = new Map();
-    for (const k of disk) count.set(k, (count.get(k) || 0) + 1);
-    const extra = [];
-    for (const k of live) {
-        if (count.get(k)) count.set(k, count.get(k) - 1);
-        else extra.push(k);
-    }
-    const missing = [...count].flatMap(([k, n]) => Array(n).fill(k));
+    const { missing, extra } = diff(live, disk);
     const missingNotEnd = missing.filter(k => !k.includes("|END|"));
+    // events are not records: compared on their own, by time and detail
+    const liveEv = (s.events ?? []).map(e => evKey(e.t, e.detail));
+    const ev = diff(liveEv, diskEv);
     // records before tail started are loaded from the file, so live must
     // cover everything from the first record onwards
     const ordered = s.t.every((t, i) => i === 0 || s.t[i - 1] <= t);
@@ -82,10 +93,13 @@ function check() {
         missingEnd: missing.length - missingNotEnd.length,
         missingOther: missingNotEnd,
         extra,
+        events: { disk: diskEv.length, live: liveEv.length, missing: ev.missing, extra: ev.extra },
         malformed: s.malformed,
         ordered,
     };
     console.log(JSON.stringify(result));
-    const ok = !missingNotEnd.length && !extra.length && !s.malformed && ordered && files.length > 1;
+    // the test injects two events (see test-live.sh); fewer means none were copied
+    const ok = !missingNotEnd.length && !extra.length && !s.malformed && ordered && files.length > 1
+        && diskEv.length >= 2 && !ev.missing.length && !ev.extra.length;
     process.exit(ok ? 0 : 1);
 }

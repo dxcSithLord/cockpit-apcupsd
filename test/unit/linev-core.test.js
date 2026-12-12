@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import {
     DAY_MS, LiveFeed, Series, envelope, formatDuration, parseLimits, parseLine, parseStatus,
-    pickFiles, rangeStats, timeTicks, valueRange,
+    pickEventFiles, pickFiles, rangeStats, timeTicks, valueRange,
 } from "../../src/linev-core.js";
 
 const T0 = Date.UTC(2026, 10, 28, 0, 0, 0); // 2026-11-28 00:00:00 UTC
@@ -29,6 +29,7 @@ test("parseLine reads a valid record", () => {
     const r = parseLine("2026-11-28 11:50:45 +0000\t215.0\t27.2\t100.0\t4.0\tLOW");
     assert.deepEqual(r, {
         t: Date.UTC(2026, 10, 28, 11, 50, 45), linev: 215, battv: 27.2, bcharge: 100, loadpct: 4, tag: "LOW",
+        offsetMin: 0,
     });
 });
 
@@ -256,4 +257,16 @@ test("Series marks out-of-order records and sort() fixes them", () => {
     s.sort();
     assert.equal(s.ordered, true);
     assert.deepEqual(s.v, [230, 232]);
+});
+
+test("pickEventFiles accepts only apcupsd event file names", () => {
+    const names = [
+        "apcupsd.events", "apcupsd.events-20261206", "apcupsd.events-20261129.gz",
+        "apcupsd.linev", "apcupsd.events;rm", "../apcupsd.events", "apcupsd.events-1", "",
+    ];
+    assert.deepEqual(pickEventFiles(names), [
+        { name: "apcupsd.events", gz: false },
+        { name: "apcupsd.events-20261206", gz: false },
+        { name: "apcupsd.events-20261129.gz", gz: true },
+    ]);
 });
