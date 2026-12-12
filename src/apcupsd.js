@@ -891,12 +891,13 @@ function download() {
     link.click();
 }
 
-// Never overwrite: tag "-" means "only if the file does not exist".
+// Never overwrite: tag "-" means "only if the file does not exist". The report
+// holds the UPS serial number, so only its owner can read it.
 async function writeNewFile(dir, report) {
     for (let n = 1; ; n++) {
         const path = dir + "/" + report.name(n);
         try {
-            await cockpit.file(path).replace(report.html, "-");
+            await cockpit.file(path, { attrs: { mode: 0o600 } }).replace(report.html, "-");
             return path;
         } catch (ex) {
             if (ex.problem !== "change-conflict" || n >= 100)
