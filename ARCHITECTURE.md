@@ -448,7 +448,9 @@ and fails if eslint or stylelint were skipped.
 - The real sample period is `INTERVAL` plus the time for one `apcaccess` call and the
   parse: about 1.008 s on the target host (see "Reading values from apcupsd").
 - apcaccess reports apcupsd's cached values; polling faster than apcupsd refreshes
-  adds nothing.
+  adds nothing. On the development host (Back-UPS BE1050G2, USB) `LINEV` changes on a
+  cycle of about 10.5 s (94 % of 76,500 changes were a multiple of 10-11 s apart), so
+  shorter dips can be missed and durations are accurate only to about 10 s.
 - If the monitor is killed without writing STOP (for example `kill -9`), the chart
   holds the last value until the next record. The page shows the monitor's systemd
   state next to the chart title so this is visible.

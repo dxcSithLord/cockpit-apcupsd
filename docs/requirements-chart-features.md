@@ -54,8 +54,8 @@ For each item: failing tests first, then implementation. No new dependencies.
   UPS events each highlighted differently, and a key.
 - R6.2 Event table: start, end (or bounds), duration (or bounds), minimum voltage, class, source,
   detail. Includes every power cut and every other recorded UPS event.
-- R6.3 Method notes: UPS model and serial, limits, low transfer voltage, 1 s polling with
-  changes-only logging, whole-volt resolution (a 216 V reading still counts as below 216.2 V),
+- R6.3 Method notes: UPS model and serial, limits, low transfer voltage, the measured ~10 s refresh
+  of the voltage, changes-only logging, whole-volt resolution (a 216 V reading still counts as below 216.2 V),
   a UPS is not a calibrated power-quality meter, and that restore times given as bounds were
   not observed.
 - R6.4 DNO logger fitted 2026-12-04 and removed 2026-12-11, power turned off both times.

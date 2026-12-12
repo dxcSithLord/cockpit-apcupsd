@@ -804,17 +804,20 @@ function methodNotes() {
         cockpit.format(_("UPS: $0, serial number $1."), known("MODEL"), known("SERIALNO")),
         cockpit.format(_("Limits $0 to $1 V; nominal $2 V."), limits.min.toFixed(1), limits.max.toFixed(1), limits.nominal.toFixed(0)),
         cockpit.format(_("Power cut: a reading below $0 V, the UPS low transfer voltage, or a power failure reported by the UPS."), limits.outage.toFixed(0)),
-        _("The UPS is read about once a second; a reading is logged when it changes, and every second outside the limits. Very short power failures appear only in the UPS event file."),
+        _("The monitor reads apcupsd once a second, but on this system the line voltage it reports was measured to change only about every 10 seconds. A dip or surge shorter than that can be missed, and the start, end and duration of one are accurate only to about 10 seconds. Short power failures may appear only in the UPS event file."),
         _("The UPS may report whole volts. A 216 V reading counts as below a 216.2 V limit although it is within that resolution."),
         _("A UPS is not a calibrated power-quality meter."),
         _("Where a time is given as \"between\", the return of power was not observed: it happened at some time in that window."),
     ];
 }
 
-function download() {
+// The report for the plotted range as { name, html }, or null after showing why not.
+function buildReport() {
     const view = chart.view;
-    if (!view)
-        return;
+    if (!view) {
+        exportStatus(_("Plot a range first."));
+        return null;
+    }
     const checked = id => $(id).checked;
     const { from, to, end, rows } = view;
     try {
@@ -830,25 +833,59 @@ function download() {
             records: checked("exp-records") ? exportRecords(from, to) : undefined,
             columns: Array.from(document.querySelectorAll("input[name=exp-column]:checked"), c => c.value),
         });
-        const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-        const link = document.createElement("a");
         const day = t => stamp(t).slice(0, 10)
                 .replaceAll("-", "");
-        link.href = url;
-        link.download = "ups-report-" + day(from) + "-" + day(to) + ".html";
-        document.body.append(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-        showError("linev", "");
+        return { name: "ups-report-" + day(from) + "-" + day(to) + ".html", html };
     } catch (ex) {
-        showError("linev", ex instanceof RangeError
+        exportStatus(ex instanceof RangeError
             ? _("Too many records to export (the limit is 100,000). Choose a shorter range or leave out Records.")
             : cockpit.format(_("Cannot create the report: $0"), ex.message || String(ex)));
+        return null;
+    }
+}
+
+// Feedback beside the buttons, where it can be seen.
+function exportStatus(message) {
+    $("exp-status").textContent = message;
+    $("exp-link").classList.add("ups-hidden");
+}
+
+let reportUrl = null; // kept until the next report, so the link stays usable
+
+function download() {
+    const report = buildReport();
+    if (!report)
+        return;
+    if (reportUrl)
+        URL.revokeObjectURL(reportUrl);
+    // a generic type, so the browser saves the file rather than showing it
+    reportUrl = URL.createObjectURL(new Blob([report.html], { type: "application/octet-stream" }));
+    const link = $("exp-link");
+    link.href = reportUrl;
+    link.download = report.name;
+    exportStatus(cockpit.format(_("Created $0. If no download started:"), report.name));
+    link.classList.remove("ups-hidden");
+    link.click();
+}
+
+// For browsers that will not download from Cockpit: write to the user's home folder.
+async function saveOnServer() {
+    const report = buildReport();
+    if (!report)
+        return;
+    exportStatus(_("Saving…"));
+    try {
+        const { home } = await cockpit.user();
+        const path = home + "/" + report.name;
+        await cockpit.file(path).replace(report.html);
+        exportStatus(cockpit.format(_("Saved on the server as $0"), path));
+    } catch (ex) {
+        exportStatus(cockpit.format(_("Cannot save the report: $0"), ex.message || String(ex)));
     }
 }
 
 $("exp-download").addEventListener("click", download);
+$("exp-save").addEventListener("click", saveOnServer);
 
 /* ---------------------------------------------------------------- init */
 
