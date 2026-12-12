@@ -12,6 +12,9 @@
 name: "CodeQL Advanced"
 
 on:
+  push:
+    # Dependabot pushes get a read-only token; its pull requests are still scanned.
+    branches-ignore: [ "dependabot/**" ]
   pull_request:
     branches: [ "main" ]
   schedule:
