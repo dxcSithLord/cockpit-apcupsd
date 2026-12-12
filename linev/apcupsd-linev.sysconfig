@@ -23,7 +23,10 @@ LINEV_NOMINAL=230
 NIS_HOST=127.0.0.1:3551
 
 # apcupsd's event file: new lines are copied into the log as UPS events.
-#EVENTSFILE=/var/log/apcupsd.events
+# To stop copying them, set a path that does not exist, e.g. /nonexistent
+# (commenting the line out, or leaving it empty, uses the default).
+# UPS status changes are logged as events either way.
+EVENTSFILE=/var/log/apcupsd.events
 
 # Log file. If changed, also update /etc/logrotate.d/apcupsd-linev and
 # /usr/lib/tmpfiles.d/apcupsd-linev.conf.
