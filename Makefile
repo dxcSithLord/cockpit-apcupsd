@@ -41,9 +41,10 @@ NPM_CHECK = command -v npm >/dev/null || { \
 	echo "npm is not installed. It is only needed for 'make $@' (developer task)."; \
 	echo "Building and installing need no npm: run 'make' and 'sudo make install'."; exit 1; }
 
-node_modules: package.json
+# "ci" installs exactly what package-lock.json records, checking its hashes
+node_modules: package.json package-lock.json
 	@$(NPM_CHECK)
-	npm install --ignore-scripts --no-audit --no-fund
+	npm ci --ignore-scripts --no-audit --no-fund
 	@touch $@
 
 # Refresh the committed PatternFly copy from the version pinned in package.json.

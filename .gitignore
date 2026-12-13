@@ -10,7 +10,6 @@
 /cockpit-apcupsd-*.tar.xz
 /dist/
 /node_modules/
-/package-lock.json
 /test/common/
 /test/images/
 /tmp/

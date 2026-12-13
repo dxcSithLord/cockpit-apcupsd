@@ -428,6 +428,7 @@ function summaryItems(stats, rows) {
 let limits = { ...parseLimits(""), gapMs: gapMs("") };
 let series = new Series();
 let events = []; // from apcupsd.events*
+let unreadEvents = []; // event files that could not be read
 let ups = new Map(); // apcaccess status, for the threshold and the report
 let tableCache = { key: "", rows: [] };
 let live = null; // running tail -F process
@@ -498,14 +499,23 @@ function render(from, to, isLive) {
 
 async function readEvents(names) {
     const lists = [];
+    const failed = [];
     for (const file of pickEventFiles(names)) {
         try {
             lists.push(parseEvents(await readLog(file)));
         } catch (ex) {
             console.warn("cannot read " + file.name + ": " + ex.message);
+            failed.push(file.name);
         }
     }
-    return lists.flat();
+    return { found: lists.flat(), failed };
+}
+
+// Shown on the page and in the report: missing events must not pass unnoticed.
+function eventWarnings() {
+    return unreadEvents.length
+        ? [cockpit.format(_("These UPS event files could not be read, so power events may be missing: $0"), unreadEvents.join(", "))]
+        : [];
 }
 
 // fromOldest: start at the oldest record read ("All")
@@ -548,7 +558,8 @@ async function load({ fromOldest = false } = {}) {
         const status = await cockpit.spawn([APCACCESS, "status"], { err: "message" }).catch(() => "");
         if (id !== loadId)
             return; // a newer load started
-        events = nextEvents;
+        events = nextEvents.found;
+        unreadEvents = nextEvents.failed;
         ups = parseStatus(status);
         limits.outage = outageThreshold(ups, limits);
         tableCache = { key: "", rows: [] };
@@ -561,8 +572,10 @@ async function load({ fromOldest = false } = {}) {
             from = Math.max(from, next.t[0]);
             $("range-from").value = toLocalInput(from);
         }
+        const problems = eventWarnings();
         if (!files.length)
-            showError("linev", _("No line-voltage logs found for this range."));
+            problems.unshift(_("No line-voltage logs found for this range."));
+        showError("linev", problems.join(" "));
     } catch (ex) {
         if (id === loadId) {
             stopLive();
@@ -806,12 +819,16 @@ function exportRecords(from, to) {
 
 function methodNotes() {
     const known = key => ups.get(key) || _("unknown");
+    // the same test as outageThreshold(), so the note states what was used
+    const cutBasis = parseFloat(ups.get("LOTRANS")) > 0
+        ? _("Power cut: a reading below $0 V, the UPS low transfer voltage, or a power failure reported by the UPS.")
+        : _("Power cut: a reading below $0 V (half the nominal voltage, because the UPS low transfer voltage was not available), or a power failure reported by the UPS.");
     return [
         cockpit.format(_("UPS: $0, serial number $1."), known("MODEL"), known("SERIALNO")),
         cockpit.format(_("Limits $0 to $1 V; nominal $2 V."), limits.min.toFixed(1), limits.max.toFixed(1), limits.nominal.toFixed(0)),
-        cockpit.format(_("Power cut: a reading below $0 V, the UPS low transfer voltage, or a power failure reported by the UPS."), limits.outage.toFixed(0)),
-        _("The monitor reads apcupsd once a second, but on this system the line voltage it reports was measured to change only about every 10 seconds. A dip or surge shorter than that can be missed, and the start, end and duration of one are accurate only to about 10 seconds. Short power failures may appear only in the UPS event file."),
-        _("The UPS may report whole volts. A 216 V reading counts as below a 216.2 V limit although it is within that resolution."),
+        cockpit.format(cutBasis, limits.outage.toFixed(0)),
+        _("The line voltage reported by apcupsd can be refreshed much less often than the monitor reads it: about every 10 seconds was measured on a Back-UPS BE1050G2 connected by USB. A dip or surge shorter than the refresh interval can be missed, and the start, end and duration of one are accurate only to about that interval. Short power failures may appear only in the UPS event file."),
+        _("The UPS may report whole volts, so a reading within 1 V of a limit may really be on either side of it."),
         _("A UPS is not a calibrated power-quality meter."),
         _("Where a time is given as \"between\", the return of power was not observed: it happened at some time in that window."),
     ];
@@ -832,6 +849,7 @@ function buildReport() {
             title: _("UPS line voltage report"),
             generated: stamp(Date.now()),
             period: stamp(from) + " – " + stamp(to),
+            warnings: eventWarnings(),
             chartPng: checked("exp-graph") ? chart.exportPng() : undefined,
             summary: checked("exp-summary") ? summaryItems(stats, rows) : undefined,
             events: checked("exp-events") ? exportEvents(rows) : undefined,
@@ -873,12 +891,13 @@ function download() {
     link.click();
 }
 
-// Never overwrite: tag "-" means "only if the file does not exist".
+// Never overwrite: tag "-" means "only if the file does not exist". The report
+// holds the UPS serial number, so only its owner can read it.
 async function writeNewFile(dir, report) {
     for (let n = 1; ; n++) {
         const path = dir + "/" + report.name(n);
         try {
-            await cockpit.file(path).replace(report.html, "-");
+            await cockpit.file(path, { attrs: { mode: 0o600 } }).replace(report.html, "-");
             return path;
         } catch (ex) {
             if (ex.problem !== "change-conflict" || n >= 100)

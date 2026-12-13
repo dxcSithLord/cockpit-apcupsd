@@ -15,7 +15,7 @@ A [Cockpit](https://cockpit-project.org/) add-on for APC UPSes managed by
 - **Choose on the chart:** click to set From or To, or drag with **Select range**.
 - **HTML report:** graph, summary, event table, method notes and records, in one file
   with no scripts, for example to send to a network operator. Download it, or save it
-  to your home folder on the server. Logs are kept for
+  to your home folder on the server (readable only by you). Logs are kept for
   31 days, so export (or copy the logs) before then.
 - **apcupsd-linev:** a small hardened service that records the voltage **only when
   it changes**, so a day of 1-second monitoring stays small and plots as flat steps.

@@ -630,3 +630,10 @@ test("buildExportHtml refuses more than 100,000 records with a RangeError", () =
     const records = new Array(100001).fill(FULL.records[0]);
     assert.throws(() => build(exportInput({ records })), RangeError);
 });
+
+test("buildExportHtml shows warnings, escaped, whatever sections are chosen", () => {
+    const html = core.buildExportHtml({ title: "t", generated: "g", period: "p", warnings: ["<b>missing</b>"] });
+    assert.ok(html.includes("<p class=\"warning\"><strong>&lt;b&gt;missing&lt;/b&gt;</strong></p>"));
+    const clean = core.buildExportHtml({ title: "t", generated: "g", period: "p" });
+    assert.ok(!clean.includes("class=\"warning\""));
+});
