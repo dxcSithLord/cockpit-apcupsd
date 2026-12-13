@@ -6,7 +6,7 @@
   "repository": "https://github.com/dxcSithLord/cockpit-apcupsd",
   "license": "GPL-3.0-or-later",
   "engines": {
-    "node": "^20.19.0 || ^22.13.0 || >=24"
+    "node": "^22.13.0 || >=24"
   },
   "scripts": {
     "eslint": "eslint .",

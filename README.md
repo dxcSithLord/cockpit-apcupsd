@@ -138,7 +138,8 @@ any particular installation.
 
 ## Development
 
-Development tasks need Node.js and npm (`make codecheck` installs the lint tools).
+Development tasks need Node.js (22.13 or later) and npm (`make codecheck` installs
+the lint tools). CI runs the checks on Node.js 22, 24 and 26.
 
 ### Updating PatternFly
 
