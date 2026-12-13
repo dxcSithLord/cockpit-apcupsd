@@ -586,7 +586,7 @@ async function load({ fromOldest = false } = {}) {
 
     if (isLive) {
         // Lines tail delivered that the files already had are dropped;
-        // -F keeps following /var/log/apcupsd.linev across the midnight rotation.
+        // -F keeps following /var/log/apcupsd.linev across the daily rotation.
         liveFeed = new LiveFeed(series);
         for (const chunk of pending)
             liveFeed.push(chunk);

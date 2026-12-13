@@ -1,7 +1,7 @@
 # /etc/logrotate.d/apcupsd-linev
 # SPDX-License-Identifier: GPL-3.0-or-later
-# All directives are explicit because apcupsd-linev-rotate.service runs this
-# file on its own, without /etc/logrotate.conf defaults.
+# Run by the system's daily logrotate.timer. All directives are explicit, so
+# the defaults in /etc/logrotate.conf do not change how this log is rotated.
 #
 # Not copytruncate: lines written between copy and truncate can be lost.
 # Instead the monitor keeps the file open; on reload (SIGHUP) it writes END
