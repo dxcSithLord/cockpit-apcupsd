@@ -4,8 +4,8 @@
 # apcupsd-linev-migrate [--check]
 #
 # Finds files left by a manual install of apcupsd-linev (before it was
-# packaged) and moves them to a backup folder, so the packaged files take
-# over. Run by "make install" and by the RPM %post scriptlet; safe to run
+# packaged), and the retired midnight rotation timer, and moves them to a
+# backup folder, so the packaged files take over. Run by "make install" and by the RPM %post scriptlet; safe to run
 # again. A file is only touched if it contains this project's name.
 #
 # Why it matters: unit files in /etc/systemd/system override packaged ones in
@@ -28,11 +28,19 @@ esac
 
 SIGNATURE='apcupsd[.-]linev'
 BACKUP="$ROOT/var/lib/apcupsd-linev/legacy-backup-$(date +%Y%m%d-%H%M%S)"
-UNITS=(apcupsd-linev.service apcupsd-linev-rotate.timer)
+UNITS=(apcupsd-linev.service)
+# The log is now rotated by the system's logrotate.timer: our own timer and
+# service ran logrotate at the same moment and made the system's run fail.
+RETIRED_TIMER=apcupsd-linev-rotate.timer
+UNIT_DIRS=(/etc/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system)
 LEGACY=(
     /etc/systemd/system/apcupsd-linev.service
     /etc/systemd/system/apcupsd-linev-rotate.service
     /etc/systemd/system/apcupsd-linev-rotate.timer
+    /usr/local/lib/systemd/system/apcupsd-linev-rotate.service
+    /usr/local/lib/systemd/system/apcupsd-linev-rotate.timer
+    /usr/lib/systemd/system/apcupsd-linev-rotate.service
+    /usr/lib/systemd/system/apcupsd-linev-rotate.timer
     /etc/tmpfiles.d/apcupsd-linev.conf
     /usr/local/sbin/apcupsd-linev-monitor
     /usr/local/share/doc/apcupsd-linev/ARCHITECTURE.md
@@ -67,6 +75,14 @@ if ours /etc/systemd/system/apcupsd-linev.service; then
         sysctl disable --now "$u" 2>/dev/null || true
     done
 fi
+
+# Stop the retired timer before its files are moved away.
+for dir in "${UNIT_DIRS[@]}"; do
+    if ours "$dir/$RETIRED_TIMER"; then
+        sysctl disable --now "$RETIRED_TIMER" 2>/dev/null || true
+        break
+    fi
+done
 
 # 2. Move legacy files to the backup folder.
 for path in "${LEGACY[@]}"; do

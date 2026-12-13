@@ -74,5 +74,24 @@ printf '/var/log/apcupsd.linev {\n        create 0640 apcmon apclog\n}\n' > "$ro
 "$migrate" > /dev/null
 expect "current logrotate rule kept" "$(grep -c 'apcmon apclog' "$root/etc/logrotate.d/apcupsd-linev")" "1"
 
+# --- 6: the retired midnight timer is stopped and its units removed -------------
+for units in usr/lib/systemd/system usr/local/lib/systemd/system; do
+    legacy_root
+    rm -f "$root"/etc/systemd/system/apcupsd-linev*
+    mkdir -p "$root/$units"
+    echo "# apcupsd-linev-rotate.timer" > "$root/$units/apcupsd-linev-rotate.timer"
+    echo "ExecStart=/usr/sbin/logrotate /etc/logrotate.d/apcupsd-linev" > "$root/$units/apcupsd-linev-rotate.service"
+    echo "ExecStart=/usr/libexec/apcupsd-linev-monitor" > "$root/$units/apcupsd-linev.service"
+    out=$("$migrate")
+    expect "$units: timer disabled" "$(grep -c 'systemctl disable --now apcupsd-linev-rotate.timer' <<< "$out")" "1"
+    expect "$units: retired units removed" "$(ls "$root/$units")" "apcupsd-linev.service"
+done
+
+# --- 7: the retired timer is never enabled again --------------------------------
+legacy_root
+out=$("$migrate")
+expect "manual install: timer disabled" "$(grep -c 'systemctl disable --now apcupsd-linev-rotate.timer' <<< "$out")" "1"
+expect "only the monitor can be re-enabled" "$(grep '^UNITS=' "$migrate")" "UNITS=(apcupsd-linev.service)"
+
 if (( failures )); then echo "$failures test(s) failed"; exit 1; fi
 echo "all migration tests passed"

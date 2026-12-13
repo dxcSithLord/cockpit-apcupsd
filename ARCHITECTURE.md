@@ -21,7 +21,7 @@ flowchart LR
     EV -->|event history| LV
     APCUPSD -->|apcaccess status, every 1 s| MON[apcupsd-linev-monitor<br/>user apcmon]
     MON -->|changes and boundaries only| LOG[/var/log/apcupsd.linev*<br/>0640 apcmon:apclog/]
-    TIMER[apcupsd-linev-rotate.timer<br/>00:00:00] --> LR[logrotate]
+    TIMER[system logrotate.timer<br/>daily] --> LR[logrotate]
     LR -->|rename + create| LOG
     LR -->|reload = SIGHUP| MON
     subgraph Cockpit[Cockpit page, logged-in user in group apclog]
@@ -67,7 +67,6 @@ the source documentation: [docs/setup-guide.md](docs/setup-guide.md).
 | `/usr/libexec/apcupsd-linev-monitor` | monitor | Bash monitor: polls apcupsd, decides what to log |
 | `/usr/libexec/apcupsd-linev-migrate` | monitor | Upgrade helper: backs up files from earlier manual installs (see below) |
 | `/usr/lib/systemd/system/apcupsd-linev.service` | monitor | Runs the monitor as `apcmon` with systemd sandboxing |
-| `/usr/lib/systemd/system/apcupsd-linev-rotate.{service,timer}` | monitor | Rotates the log at exactly 00:00:00 |
 | `/usr/lib/sysusers.d/apcupsd-linev.conf` | monitor | Declares user `apcmon` and read-only group `apclog`: the only definition of the accounts (the RPM `%pre` feeds this file to `systemd-sysusers`) |
 | `/usr/lib/tmpfiles.d/apcupsd-linev.conf` | monitor | Creates `/var/log/apcupsd.linev` (0640 apcmon:apclog) if missing |
 | `/etc/logrotate.d/apcupsd-linev` | monitor | Daily, 31 days, dated names, gzip, SIGHUP to the monitor |
@@ -90,12 +89,12 @@ the UPS model does not report.
 
 | Tag | Written when | Values |
 |---|---|---|
-| `START` | Service start; recovery after COMMLOST; first line of each new day's file | Current reading (at rotation: the level carried over) |
+| `START` | Service start; recovery after COMMLOST; first line of each new file | Current reading (at rotation: the level carried over) |
 | `CHANGE` | Inside the band, moved more than `HYSTERESIS` from the logged level | Current reading |
 | `HOLD` | Before a new record, if the old level lasted more than one sample | Logged level, time of its last sample |
 | `LOW` / `HIGH` | **Every** sample below `LINEV_MIN` / above `LINEV_MAX` | Current reading |
 | `NORMAL` | First sample back inside the band | Current reading |
-| `END` | Last line of a day's file, at rotation | Logged level, rotation time |
+| `END` | Last line of a rotated file | Logged level, rotation time |
 | `COMMLOST` | apcaccess fails, times out (5 s) or reports COMMLOST; written once | `NA` |
 | `STOP` | Service stopped | Logged level, stop time |
 
@@ -204,16 +203,16 @@ tools/bench-apcaccess.sh          # 200 samples of each method
 tools/bench-apcaccess.sh 1000
 ```
 
-### Midnight rotation
+### Daily rotation
 
 ```mermaid
 sequenceDiagram
-    participant T as rotate.timer 00:00:00
+    participant T as logrotate.timer (daily)
     participant L as logrotate
     participant M as monitor (log open on fd 3)
     participant F as /var/log/apcupsd.linev
-    T->>L: logrotate /etc/logrotate.d/apcupsd-linev
-    L->>F: rename to apcupsd.linev-YYYYMMDD (the day it covers)
+    T->>L: logrotate /etc/logrotate.conf (includes our rule)
+    L->>F: rename to apcupsd.linev-YYYYMMDD (the day before)
     L->>F: create new file 0640 apcmon:apclog
     L->>M: systemctl reload (SIGHUP): wakes the monitor
     M->>M: next sample read, then check: fd 3 is no longer the file at the path
@@ -236,8 +235,12 @@ sequenceDiagram
   why `copytruncate` is not used: it can lose lines written between copy and truncate.
 - If the log is moved and not recreated within 5 seconds (logrotate misconfigured),
   the monitor logs a warning to the journal and keeps writing to the old file.
-- The dedicated timer shares logrotate's default state file, so the normal daily
-  logrotate run (up to an hour after midnight) sees the file is already rotated.
+- The system's `logrotate.timer` does the rotation, up to an hour after midnight
+  (`AccuracySec=1h`), so a dated file can hold the first minutes of the next day.
+  The page selects records by their own timestamps. If the run is skipped (the
+  distribution's unit does not start on battery power), the next file holds two
+  days. A separate midnight timer was removed: both ran `logrotate` with the same
+  state file, and the system's run failed, leaving every other log unrotated.
 
 ## The Cockpit page
 
@@ -300,7 +303,7 @@ sequenceDiagram
     tag;
   - marks the series unordered if anything arrives out of time order, and the page
     sorts it before the next redraw.
-- `-F` follows `/var/log/apcupsd.linev` across the midnight rotation. tail may
+- `-F` follows `/var/log/apcupsd.linev` across the daily rotation. tail may
   switch to the new file before the monitor writes END into the old one, so live
   mode can miss END lines. That has no effect on the chart, because each END repeats
   the value and timestamp of the START that follows it. The files on disk are
@@ -366,6 +369,7 @@ on files that contain this project's name:
 | `/etc/systemd/system/apcupsd-linev*.{service,timer}` | Stop and disable, back up; re-enable the packaged units if they were enabled. These would otherwise **override** the packaged units in `/usr/lib/systemd/system/`. |
 | `/etc/tmpfiles.d/apcupsd-linev.conf`, `/usr/local/sbin/apcupsd-linev-monitor`, `/usr/local/share/doc/apcupsd-linev/` | Back up |
 | `/etc/logrotate.d/apcupsd-linev` creating the log as `apcmon:apcmon` | Back up, use the packaged rule (also handles rpm's `.rpmnew` / `.rpmorig`) |
+| `apcupsd-linev-rotate.{service,timer}` from an earlier version | Stop and disable the timer, back up both |
 | `/etc/sysconfig/apcupsd-linev` not 0644 | Keep the values, set 0644 so the page can read the limits |
 | Logs not in group `apclog` | `chgrp apclog`, mode 0640 |
 
@@ -424,7 +428,7 @@ Cockpit's test framework also fails a test on any SELinux denial in the journal.
 | Log injection (CWE-117) | Event detail from apcupsd is reduced to printable ASCII before it is logged; the page accepts nothing else. |
 | Content security policy (OWASP A05) | The manifest sets no policy, so Cockpit's strict default applies (no inline script). `test/check-manifest-csp` and Cockpit's static-code fail on `unsafe-*`. |
 | Input validation | Log lines must match a strict pattern; anything else is counted as skipped. Monitor settings and UPS values are regex-validated. |
-| Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). The midnight rotation runs as root, limited to `CAP_CHOWN`, `CAP_DAC_OVERRIDE` and `CAP_FOWNER` and able to write only `/var/log` and `/var/lib/logrotate`. |
+| Service sandboxing (CIS / STIG) | `ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, `IPAddressAllow=localhost`, `@system-service` syscall filter, `MemoryDenyWriteExecute`, and more (see `systemd-analyze security apcupsd-linev.service`). Rotation runs in the distribution's own `logrotate.service`. |
 | Saved reports (OWASP A01) | **Save on server** creates the file with mode 0600 and never overwrites one. |
 | Report integrity (A09) | The report says so when a UPS event file could not be read, and states which power-cut threshold was used. |
 | Supply chain | No runtime npm code, and no npm at build or install time. PatternFly CSS is pinned to one version, committed with SHA-256 sums (checked on every build, and against a fresh regeneration in CI), and shipped with its licence. Development tools are installed with `npm ci` from the committed `package-lock.json`; GitHub Actions are referenced by commit SHA. |

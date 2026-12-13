@@ -33,7 +33,7 @@ Requires(pre):  systemd
 A small hardened systemd service that polls apcupsd every second and writes
 the line voltage to /var/log/apcupsd.linev only when it changes, plus
 start/end-of-day records, so a step plot is flat between changes. Readings
-outside the configured limits are always logged. Logs rotate daily at midnight.
+outside the configured limits are always logged. Logs rotate daily.
 
 %prep
 %autosetup -n %{name}
@@ -58,10 +58,10 @@ SYSUSERS_EOF
 # Move away files from an earlier manual install (backed up under
 # /var/lib/apcupsd-linev/); does nothing on a clean system.
 %{_libexecdir}/apcupsd-linev-migrate || :
-%systemd_post apcupsd-linev.service apcupsd-linev-rotate.timer
+%systemd_post apcupsd-linev.service
 
 %preun -n apcupsd-linev
-%systemd_preun apcupsd-linev.service apcupsd-linev-rotate.timer
+%systemd_preun apcupsd-linev.service
 
 %postun -n apcupsd-linev
 %systemd_postun_with_restart apcupsd-linev.service
@@ -78,8 +78,6 @@ SYSUSERS_EOF
 %{_libexecdir}/apcupsd-linev-monitor
 %{_libexecdir}/apcupsd-linev-migrate
 %{_unitdir}/apcupsd-linev.service
-%{_unitdir}/apcupsd-linev-rotate.service
-%{_unitdir}/apcupsd-linev-rotate.timer
 %{_sysusersdir}/apcupsd-linev.conf
 %{_tmpfilesdir}/apcupsd-linev.conf
 %config(noreplace) %{_sysconfdir}/logrotate.d/apcupsd-linev

@@ -86,7 +86,6 @@ COCKPIT_DIR = $(PREFIX)/share/cockpit/$(PACKAGE_NAME)
 COCKPIT_PATHS = $(COCKPIT_DIR) $(PREFIX)/share/metainfo/$(APPSTREAMFILE)
 LINEV_PATHS = $(PREFIX)/libexec/apcupsd-linev-monitor $(PREFIX)/libexec/apcupsd-linev-migrate \
 	$(UNITDIR)/apcupsd-linev.service \
-	$(UNITDIR)/apcupsd-linev-rotate.service $(UNITDIR)/apcupsd-linev-rotate.timer \
 	$(PREFIX)/lib/sysusers.d/apcupsd-linev.conf $(PREFIX)/lib/tmpfiles.d/apcupsd-linev.conf
 
 # Give installed files the labels SELinux policy expects (e.g. usr_t for the
@@ -113,8 +112,6 @@ install-linev:
 	install -m 0755 linev/apcupsd-linev-migrate $(DESTDIR)$(PREFIX)/libexec/apcupsd-linev-migrate
 	sed 's|/usr/libexec/|$(PREFIX)/libexec/|; s|/usr/lib/tmpfiles.d/|$(PREFIX)/lib/tmpfiles.d/|' \
 		linev/apcupsd-linev.service | install -m 0644 /dev/stdin $(DESTDIR)$(UNITDIR)/apcupsd-linev.service
-	install -m 0644 linev/apcupsd-linev-rotate.service $(DESTDIR)$(UNITDIR)/apcupsd-linev-rotate.service
-	install -m 0644 linev/apcupsd-linev-rotate.timer $(DESTDIR)$(UNITDIR)/apcupsd-linev-rotate.timer
 	install -m 0644 linev/apcupsd-linev.sysusers $(DESTDIR)$(PREFIX)/lib/sysusers.d/apcupsd-linev.conf
 	install -m 0644 linev/apcupsd-linev.tmpfiles $(DESTDIR)$(PREFIX)/lib/tmpfiles.d/apcupsd-linev.conf
 	@$(call RELABEL,$(LINEV_PATHS))

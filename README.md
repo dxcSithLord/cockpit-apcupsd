@@ -43,8 +43,11 @@ cd cockpit-apcupsd
 make                            # builds dist/ from src/ and vendor/patternfly/
 sudo make install PREFIX=/usr   # modes, SELinux labels, accounts, upgrades (see below)
 sudo systemctl daemon-reload
-sudo systemctl enable --now apcupsd-linev.service apcupsd-linev-rotate.timer
+sudo systemctl enable --now apcupsd-linev.service
 ```
+
+The log is rotated by the system's daily `logrotate.timer`, which is enabled by
+default.
 
 Or build RPMs with `make rpm` (two packages: `cockpit-apcupsd` and `apcupsd-linev`).
 
@@ -70,6 +73,7 @@ the RPM run `/usr/libexec/apcupsd-linev-migrate`, which:
   `/etc/systemd/system/` would otherwise override the packaged ones;
 - stops those services first and re-enables the packaged ones if they were enabled;
 - replaces a logrotate rule that created the log without the `apclog` group;
+- stops and removes the midnight rotation timer that earlier versions installed;
 - keeps your `/etc/sysconfig/apcupsd-linev` values, making the file readable (0644);
 - sets existing logs to group `apclog`.
 
